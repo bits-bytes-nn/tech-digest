@@ -179,13 +179,15 @@ newsletter:
 CONFIG_FILE_SUFFIX=dev cdk deploy NewsletterDevStack --profile <aws-profile>
 CONFIG_FILE_SUFFIX=prod cdk deploy NewsletterProdStack --profile <aws-profile>
 python scripts/put_inference_profiles.py --stage dev   # once per account/stage
+# --all-models: a profile for every registry model, so a model switch is tagged at once
 ```
 
 ### Bedrock cost attribution
 
 On-demand Bedrock usage carries no taggable resource, so
 `scripts/put_inference_profiles.py` creates a tagged (`Project`/`Stage`) application
-inference profile per configured model, and model resolution prefers it. A missing
+inference profile per configured model (`--all-models`: per registry model), and model
+resolution prefers it. A missing
 profile falls back to the system-defined id. Each call also logs
 `LLM usage stage=... model=... input=... output=...` per pipeline stage.
 
