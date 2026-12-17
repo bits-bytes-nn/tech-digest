@@ -6,6 +6,7 @@ summarizer service hands it the model's answer.
 """
 
 import re
+from collections.abc import Callable
 from html import escape, unescape
 from typing import Any, ClassVar, Literal
 from urllib.parse import quote
@@ -494,6 +495,13 @@ class SummarizationOptions(BaseModel):
     # posts share one source: the rubric's coarse anchors tie often, and without
     # it the newest launches of one busy product could take every slot.
     max_per_product: int | None = Field(default=None, ge=1)
+    # When more posts tie at the cut than there are slots, one extra call to the
+    # filtering model orders the tied posts against each other (§10); off, ties
+    # fall to impact and recency.
+    editorial_ranking: bool = False
+    # A second pass checks each finished summary against the final-check list
+    # (§9): one call per article, on the summarization model without thinking.
+    review_summaries: bool = False
     # The filter scores prose, so it gets visible text rather than HTML (§10).
     filter_on_visible_text: bool = True
     # The summarizer needs markup (code, tables, images) but not site furniture.
@@ -632,3 +640,83 @@ def select_for_digest(
         ],
     )
     return ranked
+
+
+def editorial_candidates(
+    posts: list[Post], selected: list[Post]
+) -> tuple[list[Post], int]:
+    """The posts an editorial ranking must order and how many of them get a
+    slot, or ``([], 0)`` when no ranking can change the line-up.
+
+    ``selected`` is the line-up chosen without one. The ranking breaks ties of
+    score and impact only, so the one group it can change is the score and
+    impact of the lowest pick, and only when some of that group were left out.
+    Returned in rank order.
+    """
+    if not selected:
+        return [], 0
+    last = min(selected, key=relevance_key)
+    group = sorted(
+        (p for p in posts if (p.score, p.impact) == (last.score, last.impact)),
+        key=relevance_key,
+        reverse=True,
+    )
+    chosen = {p.link for p in selected}
+    slots = sum(p.link in chosen for p in group)
+    return (group, slots) if len(group) > slots else ([], 0)
+
+
+def review_overreach(
+    before: str,
+    after: str,
+    length: Callable[[str], int],
+    length_range: tuple[float, float],
+) -> str | None:
+    """Why a reviewed summary is a rewrite rather than a correction, or None.
+
+    A review deletes or rephrases sentences, may delete a section its checklist
+    empties (an unmeasured 📊, a 🔮 without stated plans) and may move content
+    between sections. It never adds or renames a section, loses code, a table
+    or an image except one inside a section it deleted, and stays within
+    ``length_range`` of the draft's length.
+    """
+    kept_before = _sections(before)
+    kept_after = _sections(after)
+    if unknown := [h for h in kept_after if h not in kept_before]:
+        return f"new or renamed section(s) {unknown}"
+    dropped = [h for h in kept_before if h not in kept_after]
+    if len(dropped) > MAX_REVIEW_DROPPED_SECTIONS:
+        return f"{len(dropped)} sections deleted"
+    for tag in ("pre", "table", "img"):
+        had = sum(_count(html, tag) for html in kept_before.values())
+        has = sum(_count(html, tag) for html in kept_after.values())
+        in_dropped = sum(_count(kept_before[h], tag) for h in dropped)
+        if not had - in_dropped <= has <= had:
+            return f"<{tag}> count {had} -> {has}"
+    low, high = length_range
+    ratio = length(after) / max(length(before), 1)
+    if not low <= ratio <= high:
+        return f"length ratio {ratio:.2f}"
+    return None
+
+
+# The checklist can empty two sections (📊 and 🔮); more is a rewrite.
+MAX_REVIEW_DROPPED_SECTIONS = 2
+
+
+def _count(html: str, tag: str) -> int:
+    return len(BeautifulSoup(html, "html.parser").find_all(tag))
+
+
+def _sections(html: str) -> dict[str, str]:
+    """The summary's HTML by section heading ("" for anything before the first)."""
+    soup = BeautifulSoup(html, "html.parser")
+    sections: dict[str, list[str]] = {"": []}
+    current = ""
+    for node in soup.contents:
+        if getattr(node, "name", None) == "h3":
+            current = node.get_text(strip=True)
+            sections.setdefault(current, [])
+        else:
+            sections[current].append(str(node))
+    return {h: "".join(parts) for h, parts in sections.items() if h or parts}

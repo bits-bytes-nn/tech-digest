@@ -147,6 +147,38 @@ class EvalReport:
             and all(band_of_score(score) == s.expected_band for score in s.scores)
         ) / len(self.stats)
 
+    def decision_rate(self, min_score: float) -> float:
+        """Fraction of articles every repeat of which lands on the side of
+        ``min_score`` their band implies: the decision that ships, unlike a
+        moderate-vs-weak mix-up that changes nothing. A band whose anchors
+        straddle ``min_score`` implies no decision and is left out."""
+        decided = [
+            (s, expected)
+            for s in self.stats
+            if (expected := expected_pass(s.expected_band, min_score)) is not None
+        ]
+        if not decided:
+            return 0.0
+        return sum(
+            1
+            for s, expected in decided
+            if s.scores and all((score >= min_score) == expected for score in s.scores)
+        ) / len(decided)
+
+    @property
+    def included_recall(self) -> float:
+        """Fraction of included-topic articles (launches) scored in the included
+        band on every repeat. A launch scored as ordinary content passes the
+        filter and then loses its slot to any launch that did not."""
+        launches = [s for s in self.stats if s.expected_band == "included"]
+        if not launches:
+            return 0.0
+        return sum(
+            1
+            for s in launches
+            if s.scores and all(band_of_score(x) == "included" for x in s.scores)
+        ) / len(launches)
+
     def _rate(self, predicate) -> float:
         if not self.stats:
             return 0.0
@@ -175,6 +207,15 @@ class EvalReport:
             f"mean σ={self.mean_stdev:.3f}"
         )
         return "\n".join(lines)
+
+
+def expected_pass(band: str, min_score: float) -> bool | None:
+    """Whether an article of ``band`` passes ``min_score``, or None when the
+    band's anchors fall on both sides of it."""
+    sides = {
+        anchor >= min_score for anchor, name in ANCHOR_BANDS.items() if name == band
+    }
+    return sides.pop() if len(sides) == 1 else None
 
 
 def build_report(

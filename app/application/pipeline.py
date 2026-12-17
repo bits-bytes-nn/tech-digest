@@ -146,6 +146,7 @@ def log_run_summary(
     posts: list[Post],
     filtered_out_posts: list[tuple[Post, str]],
     language: Language,
+    build: dict[str, str] | None = None,
 ) -> None:
     """Emit the run's funnel as one JSON line.
 
@@ -156,6 +157,9 @@ def log_run_summary(
     summary = {
         "event": "run_summary",
         "language": language.value,
+        # The commit and stage-config hash the image was built from (empty
+        # outside AWS), so an issue can be traced to the code that wrote it.
+        "build": build or {},
         "sources_ok": len(crawl_report.ok),
         "sources_empty": len(crawl_report.empty),
         # Empty AND offering nothing to filter — a moved feed or a stale selector,

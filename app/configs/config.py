@@ -160,14 +160,14 @@ class Config(BaseModelWithDefaults):
             config_data = yaml.safe_load(file)
         return cls(**config_data)
 
-    @classmethod
-    def load(cls) -> "Config":
+    @staticmethod
+    def path() -> Path:
+        """The stage config file ``load`` reads, chosen by CONFIG_FILE_SUFFIX."""
         load_dotenv()
         config_suffix = os.environ.get(EnvVars.CONFIG_FILE_SUFFIX.value, "dev")
-        filename, extension = "config", "yaml"
         suffix = f"-{config_suffix}" if config_suffix else ""
-        config_file = (
-            Path(filename).with_name(f"{filename}{suffix}").with_suffix(f".{extension}")
-        )
-        config_path = Path(__file__).parent / config_file
-        return cls.from_yaml(str(config_path))
+        return Path(__file__).parent / f"config{suffix}.yaml"
+
+    @classmethod
+    def load(cls) -> "Config":
+        return cls.from_yaml(str(cls.path()))

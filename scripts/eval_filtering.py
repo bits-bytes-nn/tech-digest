@@ -53,6 +53,19 @@ def _band_anchor_score(band: str) -> float:
     return max((a for a, b in ANCHOR_BANDS.items() if b == band), default=0.0)
 
 
+# Any threshold works for the wiring check: synthetic scores sit on their band's
+# anchor, so every decided band lands on its side of it.
+DRY_RUN_MIN_SCORE = 0.75
+
+
+def _min_score(stage: str) -> float:
+    """The stage's min_score: the decision the gate checks is the one it ships."""
+    os.environ.setdefault("CONFIG_FILE_SUFFIX", stage)
+    from app.configs import Config
+
+    return Config.load().summarization.min_score
+
+
 def _score_live(
     data: dict,
     repeats: int,
@@ -170,13 +183,19 @@ def main() -> int:
         }
         report = build_report(synthetic, expected)
         print(report.format_table())
-        if not (report.anchor_rate == 1.0 and report.band_match_rate == 1.0):
+        if not (
+            report.anchor_rate == 1.0
+            and report.band_match_rate == 1.0
+            and report.decision_rate(DRY_RUN_MIN_SCORE) == 1.0
+        ):
             logger.error(
                 "Dry-run self-check failed: synthetic scores should be 100%% "
-                "on-anchor and band-matching (got anchor=%.0f%%, band=%.0f%%). "
-                "This indicates a regression in the eval-metrics wiring.",
+                "on-anchor, band-matching and decision-matching (got anchor=%.0f%%, "
+                "band=%.0f%%, decision=%.0f%%). This indicates a regression in the "
+                "eval-metrics wiring.",
                 report.anchor_rate * 100,
                 report.band_match_rate * 100,
+                report.decision_rate(DRY_RUN_MIN_SCORE) * 100,
             )
             return 1
         logger.info(
@@ -212,10 +231,25 @@ def main() -> int:
     # repeated scorings of identical input differ (design.md §9). A gate the
     # default model cannot meet is a gate people stop running, so determinism,
     # band stability and spread are reported as warnings.
-    ok = report.anchor_rate >= 0.99 and report.band_match_rate >= 0.80
+    # The gate is on what ships: the min_score decision and the launches'
+    # band. Band-match counts every mix-up alike (moderate vs weak changes
+    # nothing), so it is reported, not gated.
+    min_score = _min_score(args.stage)
+    decision = report.decision_rate(min_score)
+    print(
+        f"decision@{min_score:.2f}={decision:.0%}  "
+        f"included-recall={report.included_recall:.0%}"
+    )
+    launches = any(a["expected_band"] == "included" for a in data["articles"])
+    ok = (
+        report.anchor_rate >= 0.99
+        and decision >= 0.90
+        and (not launches or report.included_recall >= 0.75)
+    )
     if not ok:
         logger.error(
-            "Filtering behavior below thresholds (on-anchor>=99%%, band-match>=80%%)."
+            "Filtering behavior below thresholds (on-anchor>=99%%, decision>=90%%, "
+            "included-recall>=75%%)."
         )
         return 1
     if report.determinism_rate < 1.0:

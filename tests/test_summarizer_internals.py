@@ -1106,7 +1106,9 @@ class TestFitLength:
 
         monkeypatch.setattr(llm_batching.time, "sleep", lambda _s: None)
         s = _summarizer()
-        s.shortener = self._Shortener(answer)
+        s.shortener = (
+            answer if isinstance(answer, self._Shortener) else self._Shortener(answer)
+        )
         output = SummaryOutput.model_validate({"summary": summary})
         finalized = s._finalize_summary(_post("a"), output.summary)
         return s, s._fit_length(_post("a"), output, finalized)
@@ -1121,7 +1123,27 @@ class TestFitLength:
         assert len(s.shortener.calls) == 1
         assert s.shortener.calls[0]["limit"] == 6000
         assert s.shortener.calls[0]["measured"] > 6600
+        # The rewrite aims at the band's middle, with the cut spelled out.
+        assert s.shortener.calls[0]["target"] == 5000
+        assert s.shortener.calls[0]["cut"] == s.shortener.calls[0]["measured"] - 5000
         assert "줄인 요약" in out
+
+    def test_a_rewrite_still_over_gets_one_more_round_then_ships(self, monkeypatch):
+        class _Halfway(self._Shortener):
+            def invoke(self, inputs):
+                self.calls.append(inputs)
+                # Each round cuts only part of the excess, as rewrites do.
+                return {
+                    "summary": "<p>"
+                    + "짧아진 문장입니다. " * (650 - 30 * len(self.calls))
+                    + "</p>"
+                }
+
+        s, out = self._fit(monkeypatch, self.LONG, _Halfway(None))
+        assert len(s.shortener.calls) == s.MAX_SHORTENING_ROUNDS
+        # The second round is measured on the first rewrite, not the original.
+        assert s.shortener.calls[1]["measured"] < s.shortener.calls[0]["measured"]
+        assert "짧아진" in out
 
     @pytest.mark.parametrize(
         "answer",

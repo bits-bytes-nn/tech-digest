@@ -289,7 +289,7 @@ class TestRecipientsOverrideInTheContainer:
         post = Post(title="t", link="https://x.example/p", published_date="2026-10-09")
         monkeypatch.setattr(main.Config, "load", classmethod(lambda cls: self._Cfg()))
         monkeypatch.setattr(main, "_setup_aws_env", lambda *a: None)
-        monkeypatch.setattr(main, "log_run_summary", lambda *a: None)
+        monkeypatch.setattr(main, "log_run_summary", lambda *a, **k: None)
         monkeypatch.setattr(
             main,
             "fetch_and_filter_posts",
@@ -491,7 +491,7 @@ class TestHandlerWiring:
         monkeypatch.setattr(main.Config, "load", classmethod(lambda cls: _Cfg()))
         monkeypatch.setattr(main, "_boto_sessions", lambda _cfg: (None, None))
         monkeypatch.setattr(main, "_setup_aws_env", lambda *a: None)
-        monkeypatch.setattr(main, "log_run_summary", lambda *a: None)
+        monkeypatch.setattr(main, "log_run_summary", lambda *a, **k: None)
         monkeypatch.setattr(main, "fetch_and_filter_posts", _fetch)
         assert main.handler({}, None)["statusCode"] == 200
         assert seen["probe"] is probe_email_image
@@ -533,7 +533,7 @@ class TestModelFailureAlertFromTheHandler:
         monkeypatch.setattr(main, "_boto_sessions", lambda _cfg: (session, session))
         monkeypatch.setattr(main.Config, "load", classmethod(lambda cls: _Cfg()))
         monkeypatch.setattr(main, "_setup_aws_env", lambda *a: None)
-        monkeypatch.setattr(main, "log_run_summary", lambda *a: None)
+        monkeypatch.setattr(main, "log_run_summary", lambda *a, **k: None)
         monkeypatch.setattr(main, "archive_suffix", lambda *a: "")
         monkeypatch.setattr(
             main,

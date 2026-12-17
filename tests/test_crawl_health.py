@@ -476,4 +476,6 @@ class TestTruncatedFeeds:
         line = next(
             r.getMessage() for r in caplog.records if "RUN_SUMMARY" in r.getMessage()
         )
-        assert json.loads(line.removeprefix("RUN_SUMMARY "))["sources_truncated"] == 1
+        summary = json.loads(line.removeprefix("RUN_SUMMARY "))
+        assert summary["sources_truncated"] == 1
+        assert summary["build"] == {}

@@ -9,6 +9,7 @@ from langchain_classic.output_parsers import OutputFixingParser
 from langchain_core.runnables import Runnable
 from pydantic import Field
 
+from app.application.editorial import EditorialRanker
 from app.application.llm_batching import (
     BatchProcessor,
     HTMLTagOutputParser,
@@ -19,6 +20,7 @@ from app.application.prompts.prompts import (
     FilteringPrompt,
     SummarizationPrompt,
     SummaryLengthPrompt,
+    SummaryReviewPrompt,
 )
 from app.domain.constants import Language, LanguageModelId
 from app.domain.content import content_html, visible_text
@@ -33,10 +35,12 @@ from app.domain.summary import (
     SummarizationOptions,
     SummarizerConfig,
     SummaryOutput,
+    editorial_candidates,
     encode_image_srcs,
     gate_by_content_length,
     image_candidates,
     postprocess_summary,
+    review_overreach,
     select_for_digest,
     strip_unsourced_images,
     unsourced_urls,
@@ -137,6 +141,11 @@ class Summarizer:
             settings.summarization_enable_thinking,
             thinking_budget_tokens=settings.summarization_thinking_budget_tokens,
             max_tokens=settings.summarization_max_tokens,
+        )
+        self.ranker = (
+            EditorialRanker(models, settings.filtering_model_id)
+            if settings.editorial_ranking
+            else None
         )
 
     # Output cap for one filter call: a score and a one-line reason, plus room for
@@ -281,6 +290,20 @@ class Summarizer:
             | shortening_llm
             | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
         )
+        # The checklist review edits a finished draft like the shortener does,
+        # so it runs the same way: same model, no thinking, its own stage.
+        if self.settings.review_summaries:
+            self.reviewer = (
+                SummaryReviewPrompt.for_language(self.language).get_prompt()
+                | self.llm_factory.get_model(
+                    model_id=model_id,
+                    temperature=0.0,
+                    stage="summary-review",
+                    enable_thinking=False,
+                    max_tokens=max_tokens,
+                )
+                | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
+            )
         return prompt | summarization_llm | output_parser
 
     @measure_execution_time
@@ -305,6 +328,8 @@ class Summarizer:
     # Bounded so a systematic failure (a rejected request shape) costs a few
     # extra calls, not one per eligible post.
     MAX_BACKFILL_ROUNDS: ClassVar[int] = 2
+    ranker: EditorialRanker | None = None
+    reviewer: Runnable | None = None
 
     def _summarize_lineup(self, eligible: list[Post]) -> list[Post]:
         """Summarize the issue's line-up, replacing posts whose summary failed.
@@ -319,7 +344,7 @@ class Summarizer:
         """
         pool = list(eligible)
         done: dict[str, Post] = {}
-        lineup = self._select_for_digest(pool)
+        lineup = self._rank_ties(pool, self._select_for_digest(pool))
         for round_number in range(self.MAX_BACKFILL_ROUNDS + 1):
             pending = [p for p in lineup if p.link not in done]
             if not pending:
@@ -345,6 +370,16 @@ class Summarizer:
                 len(failed),
             )
         return [p for p in lineup if p.link in done]
+
+    def _rank_ties(self, posts: list[Post], lineup: list[Post]) -> list[Post]:
+        """The line-up again after the editorial ranking ordered the posts tied
+        at its cut, or unchanged when nothing is tied or ranking is off."""
+        tied, slots = editorial_candidates(posts, lineup)
+        if not (self.ranker and tied):
+            return lineup
+        if not self.ranker.rank(tied, self.settings.included_topics, slots):
+            return lineup
+        return self._select_for_digest(posts)
 
     def _select_for_digest(self, posts: list[Post]) -> list[Post]:
         return select_for_digest(
@@ -464,6 +499,7 @@ class Summarizer:
                     )
                 reason = response.get("reason", "No reason provided.")
                 post.score = score
+                post.filter_reason = str(reason).strip()
                 product = str(response.get("product") or "").strip()
                 post.product = product if product_key(product) else ""
                 post.impact = _impact(response.get("impact"), post.title)
@@ -553,6 +589,9 @@ class Summarizer:
                         (post, f"{SUMMARY_FAILED} ({problem}).")
                     )
                     continue
+                summary_output, finalized = self._review(
+                    post, summary_output, finalized
+                )
                 post.summary = self._fit_length(post, summary_output, finalized)
                 post.one_liner = summary_output.one_liner
                 post.tags = summary_output.tags
@@ -576,6 +615,60 @@ class Summarizer:
                 self.filtered_out_posts.append((post, f"{SUMMARY_INVALID}: {e}"))
         return succeeded
 
+    # How much of the draft's visible text a review may remove before it reads
+    # as a rewrite rather than a correction, and how much it may add.
+    REVIEW_LENGTH_RANGE: ClassVar[tuple[float, float]] = (0.6, 1.05)
+
+    def _review(
+        self, post: Post, output: SummaryOutput, finalized: str
+    ) -> tuple[SummaryOutput, str]:
+        """The summary after one checklist review, or as it was.
+
+        The review may delete and rephrase sentences, and drop a section left
+        empty. A result that lost a code block, table or image, gained a section,
+        or changed length past ``REVIEW_LENGTH_RANGE`` is a rewrite, not a
+        review, and is discarded, as is any failure: the draft already passed
+        every check that can lose the card.
+        """
+        if self.reviewer is None:
+            return output, finalized
+        try:
+            answer = self.reviewer.invoke(
+                {
+                    "summary": output.summary,
+                    "post": content_html(post.content)
+                    if self.settings.summarize_on_cleaned_html
+                    else post.content,
+                }
+            )
+            reviewed = output.model_copy(
+                update={
+                    "summary": SummaryOutput.model_validate(
+                        {"summary": answer["summary"]}
+                    ).summary
+                }
+            )
+            checked = self._finalize_summary(post, reviewed.summary)
+        except Exception as e:
+            logger.warning(
+                "Review of '%s' failed (%s); keeping the draft.", post.title, e
+            )
+            return output, finalized
+        if problem := self._unusable_summary(checked) or review_overreach(
+            finalized, checked, self._length, self.REVIEW_LENGTH_RANGE
+        ):
+            logger.warning(
+                "Review of '%s' discarded (%s); keeping the draft.", post.title, problem
+            )
+            return output, finalized
+        logger.info(
+            "Summary of '%s' reviewed: %d -> %d.",
+            post.title,
+            self._length(finalized),
+            self._length(checked),
+        )
+        return reviewed, checked
+
     # The budget's upper end (KO characters, EN words), and how far past it a
     # summary may run before it is sent back once to be shortened.
     LENGTH_LIMIT: ClassVar[dict[Language, int]] = {
@@ -588,55 +681,82 @@ class Summarizer:
         text = visible_text(summary_html)
         return len(text) if self.language is Language.KO else len(text.split())
 
-    # One attempt, no retries: shortening is cosmetic, and retrying it could push
+    # The length a shortening aims for: the middle of the band, so a rewrite
+    # that undershoots its target still lands under the limit.
+    LENGTH_TARGET: ClassVar[dict[Language, int]] = {
+        Language.KO: sum(KO_LENGTH_BAND) // 2,
+        Language.EN: sum(EN_LENGTH_BAND) // 2,
+    }
+    # Two rounds at most: without thinking, one rewrite cut a quarter of the
+    # excess at best (2026-12-12: 7,565 -> 7,329), and each round is one call.
+    MAX_SHORTENING_ROUNDS: ClassVar[int] = 2
+
+    # No transport retries: shortening is cosmetic, and retrying it could push
     # the run past the Batch attempt timeout, which loses the whole issue.
     def _shorten(self, summary_html: str, measured: int) -> dict[str, Any]:
-        limit = self.LENGTH_LIMIT[self.language]
+        target = self.LENGTH_TARGET[self.language]
         return self.shortener.invoke(
-            {"summary": summary_html, "measured": measured, "limit": limit}
+            {
+                "summary": summary_html,
+                "measured": measured,
+                "limit": self.LENGTH_LIMIT[self.language],
+                "target": target,
+                "cut": measured - target,
+            }
         )
 
     def _fit_length(self, post: Post, output: SummaryOutput, finalized: str) -> str:
         """``finalized``, or a shortened rewrite if it runs well past the budget.
 
-        The rewrite is kept only if it is usable and shorter; any failure keeps
-        the original, since a long summary is a flaw and a lost one is not.
+        A rewrite is kept only if it is usable and shorter, and a second round
+        runs only while it is still over; any failure keeps the best version so
+        far, since a long summary is a flaw and a lost one is not.
         """
-        measured = self._length(finalized)
         limit = self.LENGTH_LIMIT[self.language]
-        if measured <= limit * self.LENGTH_TOLERANCE:
-            return finalized
-        try:
-            revised = SummaryOutput.model_validate(
-                {"summary": self._shorten(output.summary, measured)["summary"]}
-            ).summary
-            shortened = self._finalize_summary(post, revised)
-        except Exception as e:
-            logger.warning(
-                "Shortening the %d-unit summary of '%s' failed (%s); keeping it.",
-                measured,
+        best, best_html = self._length(finalized), finalized
+        draft = output.summary
+        for _ in range(self.MAX_SHORTENING_ROUNDS):
+            if best <= limit * self.LENGTH_TOLERANCE:
+                break
+            try:
+                draft = SummaryOutput.model_validate(
+                    {"summary": self._shorten(draft, best)["summary"]}
+                ).summary
+                shortened = self._finalize_summary(post, draft)
+            except Exception as e:
+                logger.warning(
+                    "Shortening the %d-unit summary of '%s' failed (%s); keeping it.",
+                    best,
+                    post.title,
+                    e,
+                )
+                break
+            revised_length = self._length(shortened)
+            if self._unusable_summary(shortened) or revised_length >= best:
+                logger.warning(
+                    "Shortened summary of '%s' is not usable or not shorter "
+                    "(%d -> %d); keeping the previous version.",
+                    post.title,
+                    best,
+                    revised_length,
+                )
+                break
+            logger.info(
+                "Summary of '%s' shortened from %d to %d (limit %d).",
                 post.title,
-                e,
-            )
-            return finalized
-        revised_length = self._length(shortened)
-        if self._unusable_summary(shortened) or revised_length >= measured:
-            logger.warning(
-                "Shortened summary of '%s' is not usable or not shorter (%d -> %d); "
-                "keeping the original.",
-                post.title,
-                measured,
+                best,
                 revised_length,
+                limit,
             )
-            return finalized
-        logger.info(
-            "Summary of '%s' shortened from %d to %d (limit %d).",
-            post.title,
-            measured,
-            revised_length,
-            limit,
-        )
-        return shortened
+            best, best_html = revised_length, shortened
+        if best > limit * self.LENGTH_TOLERANCE:
+            logger.warning(
+                "Summary of '%s' ships at %d, over the %d limit.",
+                post.title,
+                best,
+                limit,
+            )
+        return best_html
 
     # Summary tags read as plain text. Not one_liner: _clean_one_liner already
     # decodes it once, and a second decode turned "List&lt;String&gt;" into

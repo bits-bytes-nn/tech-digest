@@ -6,15 +6,49 @@ on:
   # Every PR, stacked ones included, not only those into main.
   pull_request:
   workflow_dispatch:
+  # Weekly, so a vulnerability published against an unchanged lock still fails.
+  schedule:
+    - cron: "0 0 * * 1"
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # The event is in the key so a push to main does not cancel the weekly audit.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  dependency-audit:
+    # Its own job, so a newly published advisory fails this check without
+    # stopping lint and tests on every open PR.
+    name: Audit dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Audit the image's dependencies
+        # The job parses untrusted HTML, feeds and images, so a known
+        # vulnerability in the lock fails CI. The lock pins every package, so
+        # --no-deps audits it as written. Ignored: orjson advisories with no
+        # fixed release yet (a transitive dependency app code does not call);
+        # drop each id once a fix ships.
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r app/requirements.lock --no-deps --strict --progress-spinner off \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406
+
   lint-type-test:
     name: Lint, type-check & test
     runs-on: ubuntu-latest

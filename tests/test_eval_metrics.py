@@ -196,6 +196,40 @@ class TestBandsHaveNoSecondScale:
         assert band_of_score(0.0) == "reject"
 
 
+class TestWhatShips:
+    """The gate is on the decision that ships, not on every band mix-up."""
+
+    @staticmethod
+    def _report(*stats):
+        from app.domain.eval_metrics import EvalReport
+
+        return EvalReport(stats=[ArticleScoreStats(*s) for s in stats])
+
+    def test_a_harmless_band_mix_up_keeps_the_decision(self):
+        # moderate scored as weak: a band miss, but both are rejected at 0.75.
+        report = self._report(("a", "moderate", [0.35]), ("b", "included", [0.95]))
+        assert report.band_match_rate == 0.5
+        assert report.decision_rate(0.75) == 1.0
+
+    def test_a_launch_scored_as_strong_content_fails_the_decision(self):
+        report = self._report(("a", "included", [0.95, 0.70]))
+        assert report.decision_rate(0.75) == 0.0
+        assert report.included_recall == 0.0
+
+    def test_a_launch_passing_as_ordinary_content_misses_recall_only(self):
+        report = self._report(("a", "included", [0.80]))
+        assert report.decision_rate(0.75) == 1.0
+        assert report.included_recall == 0.0
+
+    def test_a_band_straddling_the_threshold_implies_no_decision(self):
+        from app.domain.eval_metrics import expected_pass
+
+        # "moderate" holds 0.60 and 0.50, one on each side of 0.55.
+        assert expected_pass("moderate", 0.55) is None
+        assert expected_pass("high", 0.75) is True
+        assert expected_pass("strong", 0.75) is False
+
+
 class TestEvalSets:
     """The live eval is run by hand, so a typo in a set (a band name that does not
     exist, a criteria the prompt has no rubric for) would only show up as a
