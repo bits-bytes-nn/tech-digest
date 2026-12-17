@@ -147,6 +147,8 @@ summarization:
                                          # 다시 채우므로 발행 편수는 줄지 않음
   # max_per_product: 1                   # 필터가 붙인 제품별 같은 캡(선택). 모든 글이
                                          # 한 소스에서 오는 다이제스트용
+  editorial_ranking: true                # 컷에 걸친 동점 글을 한 번의 호출로 순서 매김
+  review_summaries: true                 # 완성된 요약을 마지막 점검 목록으로 한 번 더 검토
 
 newsletter:
   sender: "your-verified-sender@example.com"
@@ -238,8 +240,8 @@ python scripts/replay_filter.py score --stage prod --label after
 python scripts/replay_filter.py compare --stage prod before after
 ```
 
-CI는 `main`으로 가는 푸시와 풀 리퀘스트에서 린트, 포맷, 타입, 테스트 검사를
-실행합니다([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)). 출력 품질 루브릭은 생성된
+CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간 일정에서 의존성 감사와 린트, 포맷, 타입,
+테스트 검사를 실행합니다([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)). 출력 품질 루브릭은 생성된
 실행 결과가 있어야 하므로 직접 돌립니다.
 
 ---

@@ -152,6 +152,8 @@ summarization:
                                          # backfilled, so it never shrinks the issue
   # max_per_product: 1                   # the same cap per product the filter names;
                                          # for a digest whose posts share one source
+  editorial_ranking: true                # one extra call orders posts tied at the cut
+  review_summaries: true                 # a second pass checks each summary's final-check list
 
 newsletter:
   sender: "your-verified-sender@example.com"
@@ -248,7 +250,7 @@ python scripts/replay_filter.py score --stage prod --label after
 python scripts/replay_filter.py compare --stage prod before after
 ```
 
-CI runs the lint, format, type and test gates on pushes and pull requests to `main` ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
+CI runs the dependency audit and the lint, format, type and test gates on pushes to `main`, on every pull request and weekly ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 The output-quality rubric needs a generated run, so it is run by hand.
 
 ---
