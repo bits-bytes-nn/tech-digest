@@ -773,7 +773,9 @@ Sol·Terra, GPT-6 Sol·Luna·Astra를 Bedrock Runtime의 Converse API로 호출�
 모델을 공유해 청구서만으로는 프로젝트별로 나눌 수 없습니다. 프로파일 이름은
 `application_profile_name()`이 `{project}-{stage}-{model-slug}`로 만들며,
 `scripts/put_inference_profiles.py`와 런타임이 **같은 함수**를 쓰므로 이름이 갈라질 수
-없습니다. 조회는 실패해도 그냥 넘어갑니다. 프로파일이 없거나 `ListInferenceProfiles`가
+없습니다. 스크립트는 기본적으로 설정된 모델에만 만들고, `--all-models`를 주면 레지스트리의 모든
+모델에 만듭니다. 배포된 두 스테이지에는 모든 모델의 프로파일이 있어, 설정에서 모델을 바꿔도
+첫 호출부터 비용이 태그됩니다. Bedrock이 프로파일을 내주지 않는 모델은 경고만 남기고 건너뜁니다. 조회는 실패해도 그냥 넘어갑니다. 프로파일이 없거나 `ListInferenceProfiles`가
 거부되면 원래 쓸 ID를 그대로 씁니다. 비용 리포팅이 생성을 멈추게 해서는 안 됩니다. 없다는
 결과도 캐시합니다(안 하면 모델을 만들 때마다 재조회합니다). ARN을 쓸 때는 카탈로그 ID에서
 유도한 `provider`를 함께 넘깁니다.

@@ -12,6 +12,11 @@ Not CloudFormation: the profiles must live in ``resources.bedrock_region_name``
 for a reporting concern.
 
     python scripts/put_inference_profiles.py [--dry-run] [--delete] [--stage dev]
+        [--all-models]
+
+``--all-models`` covers every model in the registry instead of only the configured
+ones, so switching a stage to another model is tagged from its first call. A model
+Bedrock offers no profile for here is reported and skipped.
 
 Idempotent: an existing profile with the expected name is left alone. The runtime looks
 profiles up by that name and falls back to the system-defined inference profile when
@@ -27,10 +32,11 @@ import sys
 from pathlib import Path
 
 import boto3
+from botocore.exceptions import ClientError
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from app.adapters.bedrock import BedrockCrossRegionModelHelper
+from app.adapters.bedrock import _LANGUAGE_MODEL_INFO, BedrockCrossRegionModelHelper
 from app.application.summarize import SummarizerSettings
 from app.domain.constants import EnvVars, LanguageModelId
 from app.logger import logger
@@ -64,6 +70,15 @@ def _configured_models(config) -> dict[LanguageModelId, str]:
     return {model: ", ".join(settings) for model, settings in wanted.items()}
 
 
+def _models_to_profile(config, all_models: bool) -> dict[LanguageModelId, str]:
+    """The configured models, plus every other registry entry with ``all_models``."""
+    models = _configured_models(config)
+    if all_models:
+        for model in _LANGUAGE_MODEL_INFO:
+            models.setdefault(model, "registry")
+    return models
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -71,6 +86,11 @@ def main() -> int:
     )
     parser.add_argument(
         "--delete", action="store_true", help="delete this project's profiles instead"
+    )
+    parser.add_argument(
+        "--all-models",
+        action="store_true",
+        help="every model in the registry, not only the configured ones",
     )
     parser.add_argument(
         "--stage",
@@ -106,9 +126,9 @@ def main() -> int:
         for summary in page.get("inferenceProfileSummaries", []):
             existing[summary["inferenceProfileName"]] = summary["inferenceProfileArn"]
 
-    models = _configured_models(config)
+    models = _models_to_profile(config, args.all_models)
     logger.info(
-        "project=%s stage=%s region=%s | %d configured model(s) | "
+        "project=%s stage=%s region=%s | %d model(s) | "
         "%d existing application profile(s)",
         project,
         stage,
@@ -153,17 +173,23 @@ def main() -> int:
         if args.dry_run:
             logger.info("  would create: %s  from %s  (%s)", name, source_arn, settings)
             continue
-        created = client.create_inference_profile(
-            inferenceProfileName=name,
-            # Bedrock restricts descriptions to ([0-9a-zA-Z:.][ _-]?)+ — no
-            # em-dashes, no doubled separators — so build it from safe characters.
-            description=f"{project} {stage} cost attribution for {model.value}",
-            modelSource={"copyFrom": source_arn},
-            tags=[
-                {"key": "Project", "value": project},
-                {"key": "Stage", "value": stage},
-            ],
-        )
+        try:
+            created = client.create_inference_profile(
+                inferenceProfileName=name,
+                # Bedrock restricts descriptions to ([0-9a-zA-Z:.][ _-]?)+ — no
+                # em-dashes, no doubled separators — so build it from safe characters.
+                description=f"{project} {stage} cost attribution for {model.value}",
+                modelSource={"copyFrom": source_arn},
+                tags=[
+                    {"key": "Project", "value": project},
+                    {"key": "Stage", "value": stage},
+                ],
+            )
+        except ClientError as e:
+            # One model Bedrock has no profile for (retired, not offered in this
+            # region) must not stop the others; the runtime falls back for it.
+            logger.warning("  skipped  : %s  (%s)", name, e.response["Error"]["Code"])
+            continue
         logger.info(
             "  created  : %s  -> %s  (%s)",
             name,

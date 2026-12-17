@@ -174,12 +174,13 @@ newsletter:
 CONFIG_FILE_SUFFIX=dev cdk deploy NewsletterDevStack --profile <aws-profile>
 CONFIG_FILE_SUFFIX=prod cdk deploy NewsletterProdStack --profile <aws-profile>
 python scripts/put_inference_profiles.py --stage dev   # 계정/스테이지마다 한 번
+# --all-models: 레지스트리의 모든 모델에 만들어 두면 모델을 바꿔도 바로 태그가 붙습니다
 ```
 
 ### Bedrock 비용 귀속
 
 온디맨드 Bedrock 호출에는 태그를 붙일 리소스가 없으므로, `scripts/put_inference_profiles.py`가
-설정된 모델마다 `Project`/`Stage` 태그를 단 애플리케이션 추론 프로파일을 만들고 모델 해석 시
+설정된 모델마다(`--all-models`면 레지스트리의 모델마다) `Project`/`Stage` 태그를 단 애플리케이션 추론 프로파일을 만들고 모델 해석 시
 이를 우선합니다. 프로파일이 없으면 시스템 정의 ID를 씁니다. 모든 호출은 단계별로
 `LLM usage stage=... model=... input=... output=...`를 로그로 남깁니다.
 
