@@ -4,7 +4,7 @@
 
 **An automated newsletter that curates, filters, summarizes, and emails the week's best AI/ML engineering posts.**
 
-Powered by Amazon Bedrock (GPT-6.1 Sol filters, Claude summarizes) · orchestrated on AWS, defined with the CDK.
+Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrated on AWS, defined with the CDK.
 
 [![CI](https://github.com/bits-bytes-nn/tech-digest/actions/workflows/ci.yml/badge.svg)](https://github.com/bits-bytes-nn/tech-digest/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
@@ -21,7 +21,7 @@ Powered by Amazon Bedrock (GPT-6.1 Sol filters, Claude summarizes) · orchestrat
 
 ## ✨ Features
 
-- **AI-powered curation**. On Amazon Bedrock, GPT-6.1 Sol scores each post for
+- **AI-powered curation**. On Amazon Bedrock, GPT-6.2 Sol scores each post for
   relevance and Claude writes a structured, multi-section summary.
 - **Multi-source aggregation**. pulls from about 15 tech blogs, all through RSS
   but one HTML scraper (AWS, Google, Meta, Microsoft, NVIDIA, and more), with
@@ -106,7 +106,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API key (a SecureString you put yourself) and Batch
   queue/definition names.
 - **SES**. newsletter delivery. **SNS** — alerts, sent only when something goes wrong.
-- **Bedrock (us-west-2)**. GPT-6.1 Sol (filter, editorial tie ranking), Claude Sonnet 5.5
+- **Bedrock (us-west-2)**. GPT-6.2 Sol (filter, editorial tie ranking), Claude Sonnet 5.5
   (summarize, review, shortening), Claude Haiku 5.5 (greeting, title casing and output
   repair). Calls go through the Bedrock Runtime Converse/InvokeModel APIs. Any model in the `LanguageModelId`
   catalog in [`app/domain/constants.py`](./app/domain/constants.py) is selectable per
@@ -145,7 +145,7 @@ scraping:
     - "https://www.amazon.science/index.rss"
 
 summarization:
-  filtering_model_id: openai.gpt-6.1-sol
+  filtering_model_id: openai.gpt-6.2-sol
   summarization_model_id: anthropic.claude-sonnet-5-5
   greeting_model_id: anthropic.claude-haiku-5-5
   min_score: 0.75                        # keep posts scoring >= this

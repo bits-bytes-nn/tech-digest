@@ -23,7 +23,7 @@
     <mxCell id="s2" value="&lt;b&gt;2. Content gate&lt;/b&gt;&lt;br&gt;drop posts under min_content_length&lt;br&gt;(600 chars of visible text), before any LLM call" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDECEA;strokeColor=#D13212;strokeWidth=2;fontSize=13;fontColor=#8A1C0B;arcSize=12;" vertex="1" parent="1">
       <mxGeometry x="330" y="240" width="460" height="90" as="geometry"/>
     </mxCell>
-    <mxCell id="s3" value="&lt;b&gt;3. Filter&lt;/b&gt;  Bedrock · GPT-6.1 Sol&lt;br&gt;score on the rubric anchors + reason, product, impact&lt;br&gt;keep score ≥ min_score" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E6F6F3;strokeColor=#01A88D;strokeWidth=2;fontSize=13;fontColor=#04594B;arcSize=12;" vertex="1" parent="1">
+    <mxCell id="s3" value="&lt;b&gt;3. Filter&lt;/b&gt;  Bedrock · GPT-6.2 Sol&lt;br&gt;score on the rubric anchors + reason, product, impact&lt;br&gt;keep score ≥ min_score" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E6F6F3;strokeColor=#01A88D;strokeWidth=2;fontSize=13;fontColor=#04594B;arcSize=12;" vertex="1" parent="1">
       <mxGeometry x="330" y="370" width="460" height="90" as="geometry"/>
     </mxCell>
     <mxCell id="s4" value="&lt;b&gt;4. Rank &amp;amp; cap&lt;/b&gt;&lt;br&gt;score → impact → editorial rank → date&lt;br&gt;max_per_source, max_per_product → top max_posts" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F2F3F3;strokeColor=#545B64;strokeWidth=2;fontSize=13;fontColor=#232F3E;arcSize=12;" vertex="1" parent="1">
