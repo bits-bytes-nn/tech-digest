@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -342,6 +343,9 @@ def test_the_cdk_app_makes_no_aws_call_and_ignores_local_tracing(monkeypatch, tm
     }
     assert environment["LANGCHAIN_TRACING_V2"] == "false"
     assert "LANGCHAIN_ENDPOINT" not in environment
+    # The image records what it was built from: the stage config is not in git.
+    assert re.fullmatch(r"[0-9a-f]{12}(-dirty)?|unknown", environment["BUILD_COMMIT"])
+    assert re.fullmatch(r"[0-9a-f]{12}", environment["BUILD_CONFIG_SHA256"])
 
 
 def test_the_cdk_app_needs_the_cli_account(monkeypatch):

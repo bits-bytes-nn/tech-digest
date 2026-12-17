@@ -392,13 +392,15 @@ class BedrockCrossRegionModelHelper:
                         )
                         return arn
         except Exception as e:
-            logger.debug(
+            # WARNING, not DEBUG: the run is at INFO, and untagged spend is only
+            # otherwise found in the next month's cost report.
+            logger.warning(
                 "Could not look up application inference profile '%s': %s", wanted, e
             )
             return fallback
         # Cache the negative result too: without it every model build re-lists.
         cls._application_profile_cache[(region_name, wanted)] = ""
-        logger.debug(
+        logger.warning(
             "No application inference profile named '%s'; using '%s'. Bedrock spend "
             "will not be tagged — run scripts/put_inference_profiles.py to enable "
             "cost attribution.",

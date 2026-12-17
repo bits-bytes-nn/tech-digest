@@ -418,3 +418,18 @@ class TestPartialBatchFailure:
         )
         assert result == [10, None, 30]
         assert sequential_calls == []
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("alice@example.com", "a***@example.com"),
+        ("a@x.io,bob.k@corp.example.com", "a***@x.io,b***@corp.example.com"),
+        ("{'recipients': 'z@y.com'}", "{'recipients': 'z***@y.com'}"),
+        ("no address here", "no address here"),
+    ],
+)
+def test_addresses_are_masked_for_logs(text, masked):
+    from app.domain.text import mask_emails
+
+    assert mask_emails(text) == masked

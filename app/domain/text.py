@@ -1,6 +1,7 @@
 """Deterministic checks on the short texts a model writes: titles, greetings."""
 
 import json
+import re
 
 from app.domain.constants import Language
 from app.logger import logger
@@ -59,3 +60,12 @@ def measure_greeting(text: str, language: Language) -> int:
     if language is Language.KO:
         return len(text.strip())
     return len(text.split())
+
+
+_EMAIL = re.compile(r"([^\s,@<>'\"]+)@([^\s,@<>'\"]+)")
+
+
+def mask_emails(text: str) -> str:
+    """``text`` with each address cut to its first character and domain
+    ("a***@example.com"): logs are read by more people than the list is."""
+    return _EMAIL.sub(lambda m: f"{m.group(1)[0]}***@{m.group(2)}", text)

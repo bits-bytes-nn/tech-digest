@@ -1046,3 +1046,21 @@ class TestDeliveryAlertsFromTheHandler:
         )
         assert mailer.calls == []
         assert outcome == DeliveryOutcome(resolved=2, suppressed=2)
+
+
+@pytest.mark.parametrize(("tracing", "reads"), [(False, 0), (True, 1)])
+def test_the_tracing_key_is_read_only_when_tracing_is_on(monkeypatch, tracing, reads):
+    from types import SimpleNamespace
+
+    calls: list[str] = []
+    monkeypatch.setattr(main, "is_running_in_aws", lambda: True)
+    monkeypatch.setattr(
+        main, "get_ssm_param_value", lambda session, name: calls.append(name) or ""
+    )
+    config = SimpleNamespace(
+        resources=SimpleNamespace(
+            project_name="p", stage="prod", langchain_tracing=tracing
+        )
+    )
+    main._setup_aws_env(config, None)
+    assert len(calls) == reads

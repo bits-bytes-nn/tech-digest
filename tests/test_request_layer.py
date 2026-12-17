@@ -110,6 +110,25 @@ class TestMakeRobustRequest:
         assert make_robust_request("https://example.com") is None
         assert session.calls == 1
 
+    @pytest.mark.parametrize(
+        ("error", "calls"),
+        [
+            (requests.exceptions.ConnectionError("reset"), 3),
+            (requests.exceptions.ReadTimeout("slow"), 3),
+            (requests.exceptions.ChunkedEncodingError("IncompleteRead"), 3),
+            # The same failure on every attempt: retrying only waits.
+            (requests.exceptions.SSLError("bad certificate"), 1),
+            (requests.exceptions.InvalidSchema("no adapter"), 1),
+            (requests.exceptions.ContentDecodingError("bad gzip"), 1),
+        ],
+    )
+    def test_only_errors_a_retry_can_fix_are_retried(self, monkeypatch, error, calls):
+        monkeypatch.setattr(http.time, "sleep", lambda s: None)
+        session = _FakeSession([error] * 3)
+        _patch_session(monkeypatch, session)
+        assert make_robust_request("https://example.com") is None
+        assert session.calls == calls
+
 
 class TestSSRFGuard:
     @pytest.mark.parametrize(

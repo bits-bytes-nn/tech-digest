@@ -40,6 +40,7 @@ from app.application.pipeline import (
 )
 from app.configs import Config
 from app.domain.constants import AppConstants, EnvVars, Language, LocalPaths, SSMParams
+from app.domain.text import mask_emails
 from app.logger import is_running_in_aws, logger
 from app.paths import APP_DIR, REPO_ROOT
 
@@ -87,7 +88,16 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
             end_date_str=end_date_str,
             language=language,
         )
-        log_run_summary(crawl_report, posts, filtered_out_posts, language)
+        log_run_summary(
+            crawl_report,
+            posts,
+            filtered_out_posts,
+            language,
+            build={
+                var.value: os.environ.get(var.value, "")
+                for var in (EnvVars.BUILD_COMMIT, EnvVars.BUILD_CONFIG_SHA256)
+            },
+        )
         topic_arn = os.environ.get(EnvVars.TOPIC_ARN.value)
         # Alarms are published from AWS only, and only to a configured topic.
         alarms = (
@@ -214,7 +224,9 @@ def _newsletter_builder(
 
 
 def _setup_aws_env(config: Config, boto_session: boto3.Session) -> None:
-    if not is_running_in_aws():
+    # The key is a third-party credential: with tracing off nothing reads it,
+    # so it is not fetched into the environment at all.
+    if not (is_running_in_aws() and config.resources.langchain_tracing):
         return
     try:
         base_path = f"/{config.resources.project_name}/{config.resources.stage}"
@@ -268,7 +280,7 @@ def cli(argv: list[str] | None = None) -> int:
         "Processing newsletter with end_date='%s', language='%s', recipients='%s'",
         event["END_DATE"] or "",
         event["LANGUAGE"] or "",
-        event["RECIPIENTS"] or "",
+        mask_emails(event["RECIPIENTS"] or ""),
     )
     result = handler(event, None)
     # A process reports failure only through its exit code, which is all Batch

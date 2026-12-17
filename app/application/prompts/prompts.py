@@ -1,3 +1,4 @@
+import re
 from abc import ABC
 from dataclasses import dataclass
 from typing import ClassVar
@@ -294,6 +295,12 @@ anchor for other content:
   new feature introduced through a worked example).
 - **0.85** — Meets the substantial-coverage bar with basic depth, or with noticeable promotional mixing.
 
+A post that is itself the announcement of several new AWS AI services, features or models at once
+(the launches of a keynote or launch event, introduced in this post) is included-topic content: its
+subject is the launches. Score its depth as above: 0.90 when it explains what the launches do, 0.85
+when it mostly names them. A roundup or recap of launches announced EARLIER, which mostly points to
+their own launch posts (a weekly or monthly "what shipped" list), is not; it stays at 0.15.
+
 **OTHER AWS ML CONTENT** (no included topic as primary focus). Pick the band, then the anchor:
 - **0.80** — Groundbreaking AWS ML architecture/algorithmic innovation, or landmark result.
 - **0.75** — Excellent: strong novel AWS ML contribution or a deep, battle-tested AWS guide.
@@ -301,7 +308,7 @@ anchor for other content:
 - **0.60** — Good: competent AWS ML work or a useful, well-structured AWS guide.
 - **0.50** — Moderate: moderate AWS ML depth, or educational with some insight.
 - **0.35** — Weak: basic AWS ML tutorial with minimal depth.
-- **0.15** — Poor: marketing disguised as AWS technical content, a launch roundup or recap, or minimal AWS ML focus.
+- **0.15** — Poor: marketing disguised as AWS technical content, a roundup or recap of launches announced earlier, or minimal AWS ML focus.
 - **0.05** — Not relevant: a competitor's platform, non-ML content, or an excluded topic.
 
 **UNCERTAINTY:** When torn between two anchors, always choose the LOWER one. Promotional
@@ -316,8 +323,9 @@ chose and why.]</reason>
 <score>[The chosen anchor exactly, two decimals, e.g. 0.90, 0.70, 0.15]</score>
 <product>[The one AWS service the post is mainly about, by its official name without the feature
 (e.g. Amazon Bedrock AgentCore, Amazon SageMaker HyperPod, AWS Trainium). For a post about one model
-or model family, name the model family instead of the service that hosts it (e.g. Claude, Kimi,
-Amazon Nova, Nemotron). "none" if it has no single subject]</product>
+or model family, name the model family instead of the service that hosts it: the vendor's brand,
+without version or size, whether or not it appears in these examples (Claude, Kimi, Amazon Nova,
+Nemotron). "none" if it has no single subject]</product>
 <impact>[How many readers of this digest would want to hear about it this week, regardless of the
 score: 3 = most of them (a new model, a new service or a major capability), 2 = a good share (a
 significant feature of an existing service), 1 = a narrow audience (pricing, regions, a small
@@ -367,13 +375,15 @@ going long pushes that article below the fold.
    week's articles (see the context). BANNED, because it is what a model reaches for by default:
    the "back then X, now Y" / "we used to X, now we Y" contrast template in any wording. Also
    banned: facts unrelated to this week's topics, and vague claims ("AI is moving fast")
-3. Name a shared theme only if it holds for EVERY article; check each one against it. If any
-   article does not fit, do not group them: introduce two or three of them in a phrase each
+3. Do not group the articles under a shared theme; a theme stretched over unrelated posts reads
+   false. Introduce two or three of them in a phrase each, by a detail from its "summary opening"
 4. Each card already opens with its one-line summary; do not restate or paraphrase it, and do not
    reuse a figure from it
 5. Casual, confident, technically fluent. No markdown, plain text only
 6. No praise or vague adjectives ("groundbreaking", "powerful", "amazing", "various"); say the
    specific thing instead
+7. The last sentence carries content too: do not end by inviting the reader to read on ("let's dive
+   in", "take a look")
 
 **OUTPUT:** Newsletter introduction only.""",
         Language.KO: """Write a weekly newsletter introduction in Korean using the context below.
@@ -390,14 +400,16 @@ going long pushes that article below the fold.
    **금지** — 모델이 기본값으로 집어드는 패턴이라서입니다: "예전엔 X였는데 이제 Y야",
    "과거엔 X했지만 이제는 Y해" 같은 **과거-현재 대조 템플릿을 어떤 표현으로든** 쓰지 마세요.
    이번 주 주제와 무관한 잡지식, "AI가 빠르게 발전하고 있어" 같은 뻔한 서술도 금지
-3. 공통 주제는 **모든** 아티클에 맞을 때만 쓰세요. 쓰기 전에 아티클마다 그 주제에 맞는지
-   확인하고, 하나라도 맞지 않으면 묶지 말고 두세 편을 각각 한 구절로 소개하세요
+3. 아티클들을 하나의 공통 주제로 묶지 마세요. 맞지 않는 글까지 끌어 묶으면 틀린 말이 됩니다.
+   두세 편을 각각 한 구절로, 그 글의 "summary opening"에 나오는 구체적인 사실로 소개하세요
 4. 각 카드에는 그 아티클의 한 줄 요약이 실리므로, 그 문장을 옮기거나 풀어 쓰지 말고 거기 나온
    수치도 다시 쓰지 마세요
 5. 반말, 자신감 있는 어조. 기술 용어는 필요하면 영어 그대로
 6. "혁신적인", "강력한", "놀라운", "다양한" 같은 칭찬·뭉갬 형용사와 "~라는 점이야" 같은
    맺음은 쓰지 마세요. 구체적인 것을 그냥 말하면 됩니다
-7. 평문만 출력 — 마크다운 금지
+7. 마지막 문장도 내용을 담으세요. "차례대로 읽어 봐", "같이 봐 두면 좋아" 같은 읽기 권유로
+   끝내지 마세요
+8. 평문만 출력 — 마크다운 금지
 
 **OUTPUT:** Newsletter introduction in Korean only.""",
     }
@@ -511,6 +523,117 @@ newsletter. You apply headline title case and change nothing else."""
 else."""
 
 
+class EditorialRankingPrompt(BasePrompt):
+    """Order the posts tied at the issue's cut against each other.
+
+    Each filter call scores one post alone, so the rubric's anchors tie and
+    impact barely separates the tied posts. One call that sees all of them can
+    compare; the selection code still applies the caps and the slot count.
+    """
+
+    input_variables: list[str] = ["candidates", "included_topics", "slots"]
+    output_variables: list[str] = ["ranking"]
+    system_prompt_template: str = """You are the editor of a weekly technical newsletter. You decide
+which of several equally relevant posts the readers most need to read this week."""
+    human_prompt_template: str = """These posts all passed the newsletter's relevance filter with
+the same or nearly the same score, and only {slots} of them fit in this week's issue.
+
+**WHAT THE READERS WANT:** {included_topics}
+
+**POSTS (JSON array; "reason" is the filter's note, "impact" its 1-3 estimate):**
+{candidates}
+
+**HOW TO RANK:**
+1. Put first the posts whose news changes what the most readers can build or do now: a new
+   service, model or capability over an update to an existing one, broad availability over a
+   niche feature.
+2. Prefer substance over form: a launch explained with detail over a short notice of it.
+3. When two posts cover the same news, rank the more complete one higher.
+4. Judge only what the titles and notes state; do not favor a vendor, a product family or a
+   post's position in the list.
+
+**OUTPUT:** Every id exactly once, best first, comma-separated, inside one tag and nothing else:
+<ranking>id, id, ...</ranking>"""
+
+
+# The slips that most often survived into published issues. The summarizer
+# checks its own draft against them, and a separate review pass checks the
+# finished draft again (SummaryReviewPrompt): the self-check alone left one in
+# 7 of 8 issues (2026-10-24..12-12).
+_FINAL_CHECK: dict[Language, str] = {
+    Language.EN: """1. Go through every number in 📊. If it also appears in 📌, 🔄 or 🛠️, keep it in 📊 and replace the
+   earlier mention with words ("cuts latency"). A value that is in a 📊 table is not repeated in
+   the prose around it either. Then delete any 📊 sentence about business value, a count or ratio
+   you computed, or a forecast the article does not make.
+2. Find sentences whose verb is "provides", "offers" or "supports" and say what the feature actually does.
+3. Find praise adjectives, "not just X, it's Y" and meta-narration (principle 5) and rewrite them. Read the
+   last sentence of 📌: if it says who should read this or that it is worth noting, end on the finding instead.
+4. Count the words in one_liner. If it is outside 15-28 words, fix it.
+5. Check that every image src is copied character for character from the article, query string included.
+6. Delete every sentence whose point is that something is missing (not described, not reported, no figure
+   given, "these are the only figures reported"), every sentence about how you built the summary ("I left
+   out"), every reason or intention the article does not state ("likely because", "this suggests"), and
+   every causal link it does not make ("based on this"), and every sentence that sends the reader
+   elsewhere for details ("(figures in 📊)", "benchmarks are in the announcement").
+7. Read each 🔮 sentence: keep it only if it states a plan, upcoming capability or direction the article
+   itself names. Advice to the reader ("measure it on your own workload") and restated features are not
+   future directions; if nothing is left, delete the section.
+8. Find industry surveys and customer or partner testimonials. They are not findings about the
+   technology: a figure they measured stays as one phrase naming whose figure it is, with no sentence
+   about how it was or was not measured; anything else is deleted.
+9. If 📊 holds no measurement of the technology itself (a benchmark, latency, throughput or cost
+   comparison), move its pricing, quotas or regions to 🔄 or 🛠️ and delete 📊.
+10. Where the article reports that a gain costs something (cheaper or faster, but less accurate), the
+   gain and its cost appear together; never state the gain alone.
+
+""",
+    Language.KO: """1. 📊 섹션의 숫자를 하나씩 보세요. 📌·🔄·🛠️에도 같은 숫자가 있으면 📊에 남기고 앞쪽은 "지연을
+   줄입니다"처럼 말로 바꾸세요. 📊 표에 넣은 값은 표 앞뒤 문장에서도 다시 쓰지 마세요. 그다음 원문에 없는
+   비즈니스 함의, 직접 세거나 계산한 수·비율, 전망을 담은 📊 문장을 지우세요.
+2. "제공합니다", "지원합니다"로 끝나는 문장을 찾아 그 기능이 실제로 무엇을 하는지로 바꾸세요.
+3. "~라는/다는 점" 절, "~하는 것" 명사절, 수량 표현 뒤의 "-들"("16개 GPU들"), 칭찬 형용사와 메타
+   서술을 찾아 원칙 6·7대로 고치세요. 📌의 마지막 문장이 누가 읽으면 좋은지, 주목할 만하다는 말로
+   끝나면 기술이 하는 일이나 측정 결과로 끝맺으세요.
+4. one_liner의 글자 수를 공백을 포함해 세세요. 40~100자를 벗어나면 고치세요.
+5. 이미지 src는 원문에 있는 URL을 글자 그대로(쿼리 문자열 포함) 옮겼는지 확인하세요.
+6. 무언가가 없다는 것이 요지인 문장은 표현과 상관없이 지우세요("~는 설명하지 않습니다", "~는
+   보고되지 않았습니다", "~수치는 없습니다", "글에 나오지 않으므로", "수치는 위 표가 전부입니다").
+   요약을 어떻게 만들었는지 밝히는 문장("~는 제외했습니다")도 지우세요. 원문이 밝히지 않은
+   이유·의도("~때문으로 보입니다", "~라고 볼 수 있습니다")와 원문에 없는 인과 연결("이를 근거로"),
+   자세한 내용은 다른 곳에 있다고 가리키는 문장("(수치는 📊)", "벤치마크는 발표문에 있습니다")도
+   지우세요. 원문이 스스로 밝힌 한계만 남깁니다.
+7. 🔮의 문장을 하나씩 보세요. 원문이 직접 밝힌 계획, 출시 예정 기능, 확장 방향만 남기세요. 독자에게
+   건네는 조언("자기 워크로드로 측정해 볼 수 있습니다")이나 이미 설명한 기능의 재서술은 향후 방향이
+   아닙니다. 남는 문장이 없으면 섹션을 지우세요.
+8. 업계 설문과 고객·파트너 추천사를 찾으세요. 기술에 대한 사실이 아니므로, 그들이 측정한 수치는
+   누구의 수치인지 밝힌 한 구절로만 남기고 어떻게 측정했는지(또는 측정 조건이 없다는) 문장은 붙이지
+   마세요. 나머지는 지우세요.
+9. 📊에 기술 자체를 측정한 결과(벤치마크, 지연, 처리량, 비용 비교)가 없으면 가격·쿼터·리전은 🔄나
+   🛠️로 옮기고 📊를 지우세요.
+10. 원문이 이득의 대가(더 싸거나 빠르지만 정확도가 낮음)를 보고하면 이득과 대가를 같은 자리에 쓰세요.
+   이득만 따로 쓰지 마세요.
+
+""",
+}
+
+
+# The review pass sees the summary body only: one_liner is not in it, and
+# image URLs are checked by code (strip_unsourced_images), so those two items
+# are the writer's alone.
+_WRITER_ONLY_ITEMS: tuple[int, ...] = (4, 5)
+
+
+def _review_check(language: Language) -> str:
+    """``_FINAL_CHECK`` without the writer-only items, renumbered."""
+    items = re.split(r"(?m)^(?=\d+\. )", _FINAL_CHECK[language])
+    kept = [
+        item.split(". ", 1)[1]
+        for item in items
+        if item.strip() and int(item.split(".", 1)[0]) not in _WRITER_ONLY_ITEMS
+    ]
+    return "".join(f"{n}. {text}" for n, text in enumerate(kept, 1))
+
+
 class SummarizationPrompt(BasePrompt):
     input_variables: list[str] = ["post"]
     output_variables: list[str] = ["summary", "one_liner", "tags", "urls"]
@@ -604,7 +727,10 @@ explanations that make complex technical concepts accessible without sacrificing
   network or endpoint configuration) gets one sentence, not a code block: it counts against the
   length budget and crowds out the explanation
 - When three or more numbers are being compared, put them in a TABLE rather than in prose, and do not
-  repeat the table's values in the surrounding text
+  repeat the table's values in the surrounding text. A table compares the same measures across
+  conditions; a list of unrelated facts (a price, a quota, a region) is prose or a <ul>
+- Carry approximations and dates over exactly: "just under a week" is not "about a week", and a
+  relative date ("next year", "earlier this year") becomes the absolute one the post's date implies
 - When you shorten a code snippet, mark each omitted span with `...` rather than silently splicing lines
 - Name parameters, flags and thresholds exactly as the article does (`routingThreshold`, `PD_BUFFER_SIZE`)
 
@@ -647,8 +773,9 @@ as a cohesive narrative. Be detailed but avoid repeating information already cov
 sections.
 
 <h3>📊 Results and Impact</h3>
-Present the measured outcomes the article reports, including cost figures when it gives them. Write it as prose, a table, or both.
-Focus only on results explicitly stated in the article, and open with a figure.
+Present what the article measured about the technology: benchmarks, latency, throughput, cost comparisons. Write it as
+prose, a table, or both, open with a figure, and state only results the article reports. Pricing, quotas and regions are
+not results and belong in 🔄 or 🛠️; if the article measured nothing, omit this section.
 
 <h3>🔮 Future Directions</h3>
 Discuss future directions and integration possibilities explicitly mentioned in the article. Be concise and
@@ -659,6 +786,8 @@ avoid speculation.
 - Apply <strong> for critical technical concepts
 - Use <em> for technical terms requiring emphasis
 - Format comparisons and data in HTML tables when appropriate
+- Use only the five sections above, with their headings exactly as given; never add a section of your own
+  (pricing and availability go in 🔄 or 🛠️)
 - No sub-headings (h4-h6) inside a section; a bold run-in label at the start of a paragraph is fine
 - Inline code goes in <code>, never Markdown backticks; write math as plain text or Unicode (QKᵀ), never LaTeX
 - Ensure all code uses <pre><code> blocks
@@ -670,26 +799,9 @@ avoid speculation.
 **FINAL CHECK (re-read your draft and fix it before answering):**
 Knowing a rule is not the same as having followed it. These are the slips that most often survive
 into a published issue, so look for each one in your draft and fix it before you output:
-1. Go through every number in 📊. If it also appears in 📌, 🔄 or 🛠️, keep it in 📊 and replace the
-   earlier mention with words ("cuts latency"). A value that is in a 📊 table is not repeated in
-   the prose around it either. Then delete any 📊 sentence about business value, a count or ratio
-   you computed, or a forecast the article does not make.
-2. Find sentences whose verb is "provides", "offers" or "supports" and say what the feature actually does.
-3. Find praise adjectives, "not just X, it's Y" and meta-narration (principle 5) and rewrite them. Read the
-   last sentence of 📌: if it says who should read this or that it is worth noting, end on the finding instead.
-4. Count the words in one_liner. If it is outside 15-28 words, fix it.
-5. Check that every image src is copied character for character from the article, query string included.
-6. Delete every sentence whose point is that something is missing (not described, not reported, no figure
-   given, "these are the only figures reported"), every sentence about how you built the summary ("I left
-   out"), every reason or intention the article does not state ("likely because", "this suggests"), and
-   every causal link it does not make ("based on this").
-7. Read each 🔮 sentence: keep it only if it states a plan, upcoming capability or direction the article
-   itself names. Advice to the reader ("measure it on your own workload") and restated features are not
-   future directions; if nothing is left, delete the section.
-8. Find industry surveys and customer or partner testimonials. They are not findings about the
-   technology: a figure they measured goes in 📊 with whose figure it is, anything else is deleted.
-
-**OUTPUT FORMAT:**
+"""
+        + _FINAL_CHECK[Language.EN]
+        + """**OUTPUT FORMAT:**
 <summary>[Your comprehensive technical explanation following the structure above]</summary>
 <one_liner>[ONE plain-text sentence a reader scanning the digest can use to decide whether to read this
 card. 15-28 words — count them before answering; it must not wrap past two lines in the card.
@@ -731,7 +843,8 @@ Korean:
      comes only from the article
    - Make the technology the subject of the sentence ("Haiku 5.5 routes...", not "The article explains
      that Haiku 5.5 routes..."). Name the article or vendor only to attribute a figure or claim that is
-     theirs ("Anthropic reports...")
+     theirs ("Anthropic reports..."). 한국어로는 "원문은 X를 예로 듭니다" 대신 "예를 들어 X…", "이 글은
+     세 가지 시나리오를 제시합니다" 대신 시나리오 자체를 쓰세요
 
 3. **분량 예산 (Length Budget)**
    - <summary> 본문 전체: **한글 4,000~6,000자** (HTML 태그 제외, 가시 텍스트 기준)
@@ -802,7 +915,11 @@ Korean:
   핵심 조각 한두 개를 `<pre><code>`로 실으세요(원문에 없으면 만들어내지 마세요). 설치 명령,
   IAM 정책, 네트워크·엔드포인트 설정처럼 독자가 이미 아는 준비 단계는 코드 대신 한 문장으로
   쓰세요. 코드도 분량 예산에 들어가므로 설명할 자리를 빼앗습니다
-- 수치가 3개 이상 비교되면 산문으로 늘어놓지 말고 **표**로 만드세요. 표에 넣은 값은 본문에서 다시 쓰지 마세요
+- 수치가 3개 이상 비교되면 산문으로 늘어놓지 말고 **표**로 만드세요. 표에 넣은 값은 본문에서 다시 쓰지 마세요.
+  표는 같은 지표를 여러 조건에서 비교할 때만 씁니다. 가격·쿼터·리전처럼 성격이 다른 사실은 문장이나 <ul>로 쓰세요
+- 근사 표현과 날짜는 그대로 옮기세요. "just under a week"는 "일주일 남짓"이 아니라 "일주일이 채 안
+  되는"입니다. "내년", "올해 초" 같은 상대 날짜는 게시일 기준의 절대 날짜로 바꾸세요
+- 원문이 리전 목록을 주면 서울 리전(ap-northeast-2)이 들어 있는지 한 구절로 밝히세요
 - 코드 조각을 줄일 때는 생략한 부분을 `...`로 표시하세요. 떨어진 줄을 말없이 이어 붙이지 마세요
 - 파라미터·플래그·임계값의 **이름을 그대로** 쓰세요(`routingThreshold`, `PD_BUFFER_SIZE`)
 
@@ -844,8 +961,9 @@ as a cohesive narrative. Be detailed but avoid repeating information already cov
 sections.
 
 <h3>📊 주요 성과</h3>
-Present the measured outcomes the article reports, including cost figures when it gives them. Write it as prose, a table, or both.
-Focus only on results explicitly stated in the article, and open with a figure.
+Present what the article measured about the technology: benchmarks, latency, throughput, cost comparisons. Write it as
+prose, a table, or both, open with a figure, and state only results the article reports. Pricing, quotas and regions are
+not results and belong in 🔄 or 🛠️; if the article measured nothing, omit this section.
 
 <h3>🔮 향후 발전 가능성과 기회</h3>
 Discuss future directions and integration possibilities explicitly mentioned in the article. Be concise and
@@ -856,6 +974,8 @@ avoid speculation.
 - Apply <strong> for critical technical concepts
 - Use <em> for technical terms requiring emphasis
 - Format comparisons and data in HTML tables when appropriate
+- Use only the five sections above, with their headings exactly as given; never add a section of your own
+  (pricing and availability go in 🔄 or 🛠️)
 - No sub-headings (h4-h6) inside a section; a bold run-in label at the start of a paragraph is fine
 - Inline code goes in <code>, never Markdown backticks; write math as plain text or Unicode (QKᵀ), never LaTeX
 - Ensure all code uses <pre><code> blocks
@@ -866,29 +986,11 @@ avoid speculation.
 - No meta-commentary about following these instructions
 
 **마지막 점검 (답을 내기 전에 초안을 다시 읽고 고치세요):**
-규칙을 아는 것과 지킨 것은 다릅니다. 아래 여덟 가지는 지난 호들에서 실제로 가장 자주 남은
+규칙을 아는 것과 지킨 것은 다릅니다. 아래 항목은 지난 호들에서 실제로 가장 자주 남은
 실수이므로, 초안을 쓴 뒤 하나씩 찾아서 고치고 나서 출력하세요.
-1. 📊 섹션의 숫자를 하나씩 보세요. 📌·🔄·🛠️에도 같은 숫자가 있으면 📊에 남기고 앞쪽은 "지연을
-   줄입니다"처럼 말로 바꾸세요. 📊 표에 넣은 값은 표 앞뒤 문장에서도 다시 쓰지 마세요. 그다음 원문에 없는
-   비즈니스 함의, 직접 세거나 계산한 수·비율, 전망을 담은 📊 문장을 지우세요.
-2. "제공합니다", "지원합니다"로 끝나는 문장을 찾아 그 기능이 실제로 무엇을 하는지로 바꾸세요.
-3. "~라는/다는 점" 절, "~하는 것" 명사절, 수량 표현 뒤의 "-들"("16개 GPU들"), 칭찬 형용사와 메타
-   서술을 찾아 원칙 6·7대로 고치세요. 📌의 마지막 문장이 누가 읽으면 좋은지, 주목할 만하다는 말로
-   끝나면 기술이 하는 일이나 측정 결과로 끝맺으세요.
-4. one_liner의 글자 수를 공백을 포함해 세세요. 40~100자를 벗어나면 고치세요.
-5. 이미지 src는 원문에 있는 URL을 글자 그대로(쿼리 문자열 포함) 옮겼는지 확인하세요.
-6. 무언가가 없다는 것이 요지인 문장은 표현과 상관없이 지우세요("~는 설명하지 않습니다", "~는
-   보고되지 않았습니다", "~수치는 없습니다", "글에 나오지 않으므로", "수치는 위 표가 전부입니다").
-   요약을 어떻게 만들었는지 밝히는 문장("~는 제외했습니다")도 지우세요. 원문이 밝히지 않은
-   이유·의도("~때문으로 보입니다", "~라고 볼 수 있습니다")와 원문에 없는 인과 연결("이를 근거로")도
-   지우세요. 원문이 스스로 밝힌 한계만 남깁니다.
-7. 🔮의 문장을 하나씩 보세요. 원문이 직접 밝힌 계획, 출시 예정 기능, 확장 방향만 남기세요. 독자에게
-   건네는 조언("자기 워크로드로 측정해 볼 수 있습니다")이나 이미 설명한 기능의 재서술은 향후 방향이
-   아닙니다. 남는 문장이 없으면 섹션을 지우세요.
-8. 업계 설문과 고객·파트너 추천사를 찾으세요. 기술에 대한 사실이 아니므로, 그들이 측정한 수치는
-   누구의 수치인지 밝혀 📊에 두고 나머지는 지우세요.
-
-**OUTPUT FORMAT:**
+"""
+        + _FINAL_CHECK[Language.KO]
+        + """**OUTPUT FORMAT:**
 <summary>[Your comprehensive technical explanation in Korean following the structure above]</summary>
 <one_liner>[한국어 **한 문장**, 공백 포함 **40~100자** — 카드에서 두 줄을 넘지 않는 길이입니다.
 쓴 뒤 글자 수를 직접 세고, 100자를 넘으면 줄이세요. 다이제스트를 훑는 독자가 이 카드를 읽을지 판단할 근거가 되도록, 이 아티클이
@@ -918,6 +1020,69 @@ English]</urls>""",
         return prompt_class
 
 
+class SummaryReviewPrompt(BasePrompt):
+    """Check a finished summary against the final-check list, as a separate pass.
+
+    The summarizer runs the same list over its own draft, and the slips still
+    shipped in 7 of 8 issues: one call that writes and checks is weaker than a
+    second call that only checks. The source is included so the review can tell
+    a stated limitation from an omission note.
+    """
+
+    input_variables: list[str] = ["summary", "post"]
+    output_variables: list[str] = ["summary"]
+    system_prompt_template: str = """You are the copy editor of a technical newsletter. You correct a
+finished article summary against a checklist and change nothing the checklist does not cover."""
+    human_prompt_template: str = ""
+
+    _human_prompt_template: ClassVar[dict[Language, str]] = {
+        Language.EN: """Below are a source article and the summary written from it. Check the
+summary against each item of the checklist and fix only what an item catches.
+
+<post>{post}</post>
+
+<draft>{summary}</draft>
+
+**CHECKLIST:**
+"""
+        + _review_check(Language.EN)
+        + """
+Keep every other sentence, every measured number, code block, table and image, the sections and
+their order, the HTML markup and the writing style exactly as they are. Add nothing the article does
+not state. If nothing needs fixing, return the draft unchanged.
+
+**OUTPUT:** <summary>[the checked summary]</summary> only.""",
+        Language.KO: """아래는 원문과 그 원문으로 쓴 요약입니다. 점검 항목을 하나씩 요약에 적용하고, 항목에
+걸리는 곳만 고치세요.
+
+<post>{post}</post>
+
+<draft>{summary}</draft>
+
+**점검 항목:**
+"""
+        + _review_check(Language.KO)
+        + """
+그 밖의 문장, 측정값, 코드 블록, 표, 이미지, 섹션 구성과 순서, HTML 마크업, 문체(합니다체)는 그대로
+두세요. 원문에 없는 내용은 더하지 마세요. 고칠 곳이 없으면 초안을 그대로 출력하세요.
+
+**OUTPUT:** <summary>[점검한 요약]</summary>만 출력.""",
+    }
+
+    @classmethod
+    def for_language(
+        cls, language: Language = Language.KO
+    ) -> type["SummaryReviewPrompt"]:
+        return type(
+            f"{language.name.capitalize()}SummaryReviewPrompt",
+            (cls,),
+            {
+                "system_prompt_template": cls.system_prompt_template,
+                "human_prompt_template": cls._human_prompt_template[language],
+            },
+        )
+
+
 class SummaryLengthPrompt(BasePrompt):
     """Ask the summarization model to bring an over-long summary under its budget.
 
@@ -926,14 +1091,14 @@ class SummaryLengthPrompt(BasePrompt):
     exactly, so an over-long summary is sent back once with the measured count.
     """
 
-    input_variables: list[str] = ["summary", "measured", "limit"]
+    input_variables: list[str] = ["summary", "measured", "limit", "target", "cut"]
     output_variables: list[str] = ["summary"]
     system_prompt_template: str = SummarizationPrompt.system_prompt_template
     human_prompt_template: str = ""
 
     _human_prompt_template: ClassVar[dict[Language, str]] = {
-        Language.EN: """Your summary below is {measured} words of visible text. The limit is
-{limit} words, so shorten it to fit.
+        Language.EN: """Your summary below is {measured} words of visible text, over the {limit}-word
+limit. Shorten it to about {target} words: cut about {cut} words.
 
 <draft>{summary}</draft>
 
@@ -944,8 +1109,8 @@ name, the code that shows the feature itself, every table, the sections and thei
 HTML markup and writing style the draft already follows. Add nothing new.
 
 **OUTPUT:** <summary>[the shortened summary]</summary> only.""",
-        Language.KO: """아래 요약은 가시 텍스트 기준 {measured}자입니다. 상한이 {limit}자이니 그 안으로
-줄이세요.
+        Language.KO: """아래 요약은 가시 텍스트 기준 {measured}자로 상한 {limit}자를 넘습니다. 약 {target}자가
+되도록 {cut}자 정도를 지우세요.
 
 <draft>{summary}</draft>
 

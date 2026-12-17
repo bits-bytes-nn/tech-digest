@@ -1,4 +1,6 @@
+import hashlib
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -604,7 +606,6 @@ class NewsletterStack(Stack):
             file="Dockerfile-batch",
             platform=Platform.LINUX_AMD64,
             exclude=IMAGE_ASSET_EXCLUDES,
-            build_args={"DOCKER_BUILDKIT": "1"},
         )
 
         container_definition = batch.EcsEc2ContainerDefinition(
@@ -709,6 +710,41 @@ class NewsletterStack(Stack):
             )
 
 
+def build_identity(config_path: Path) -> dict[str, str]:
+    """The commit and stage config the image is built from, for its environment.
+
+    The image is built from the local tree, and the stage config inside it is
+    gitignored, so neither can be read back from git. A tree with uncommitted
+    changes under ``app/`` (what the image copies) is stamped ``-dirty`` and
+    warned about: synth and deploy run this same code, so refusing would also
+    block a local synth.
+    """
+    root = Path(__file__).resolve().parent.parent
+
+    def git(*args: str) -> str:
+        try:
+            return subprocess.run(
+                ["git", *args], cwd=root, capture_output=True, text=True, check=True
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return ""
+
+    commit = git("rev-parse", "--short=12", "HEAD") or "unknown"
+    if git("status", "--porcelain", "--", "app"):
+        commit += "-dirty"
+        logger.warning(
+            "Uncommitted changes under app/ will ship in this image; the run "
+            "logs report commit %s.",
+            commit,
+        )
+    return {
+        EnvVars.BUILD_COMMIT.value: commit,
+        EnvVars.BUILD_CONFIG_SHA256.value: hashlib.sha256(
+            config_path.read_bytes()
+        ).hexdigest()[:12],
+    }
+
+
 def main() -> None:
     try:
         config = Config.load()
@@ -725,7 +761,7 @@ def main() -> None:
                 config.resources.langchain_tracing
             ).lower(),
             EnvVars.LANGCHAIN_PROJECT.value: config.resources.project_name,
-        }
+        } | build_identity(Config.path())
 
         parameters = {
             "end_date": AppConstants.NULL_STRING,

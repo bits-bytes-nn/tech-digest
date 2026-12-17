@@ -204,6 +204,27 @@ class TestSummarizationSwitchesReachTheSummarizer:
             f"{sorted(unknown)}"
         )
 
+    def test_template_documents_every_setting(self):
+        """The template is the reference for every value (``Config``): a field it
+        does not show, set or commented out, is a switch nobody can find."""
+        import re
+
+        from app.configs.config import Config
+
+        text = (
+            Path(__file__).resolve().parent.parent
+            / "app"
+            / "configs"
+            / "config-template.yaml"
+        ).read_text(encoding="utf-8")
+        missing = [
+            f"{section}.{name}"
+            for section, field in Config.model_fields.items()
+            for name in getattr(field.annotation, "model_fields", {})
+            if not re.search(rf"^\s*#?\s*{name}:", text, re.MULTILINE)
+        ]
+        assert not missing, f"config-template.yaml does not show: {missing}"
+
 
 _VALID_SUMMARIZATION = {
     "filtering_criteria": "all",
@@ -340,3 +361,22 @@ class TestS3PrefixIsNormalisedOnce:
 def test_a_misspelt_key_is_rejected_not_ignored():
     with pytest.raises(ValidationError, match="min_scor"):
         Summarization.model_validate({**_VALID_SUMMARIZATION, "min_scor": 0.9})
+
+
+_STAGE_CONFIGS = sorted(
+    (Path(__file__).resolve().parent.parent / "app" / "configs").glob("config-*.yaml")
+)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [p for p in _STAGE_CONFIGS if p.stem != "config-template"],
+    ids=lambda p: p.stem,
+)
+def test_every_stage_config_present_loads(path):
+    """The real stage configs are gitignored and baked into the image at deploy, so
+    CI never sees them: a valid-YAML typo would first fail on Saturday's run.
+    Locally, where they exist, they are validated with every test run."""
+    from app.configs.config import Config
+
+    Config.from_yaml(str(path))

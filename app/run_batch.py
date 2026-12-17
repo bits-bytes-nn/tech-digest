@@ -13,6 +13,7 @@ from app.adapters.aws import (
 from app.configs import Config
 from app.domain.alarms import validate_email
 from app.domain.constants import AppConstants, SSMParams
+from app.domain.text import mask_emails
 from app.logger import is_running_in_aws, logger
 
 
@@ -31,7 +32,9 @@ def main(job_prefix: str, **kwargs: Any) -> None:
     job_name = f"{config.resources.project_name}-{config.resources.stage}-{job_prefix}-{timestamp}"
     sanitized_params = sanitize_parameters(kwargs)
     logger.info(
-        "Submitting batch job '%s' with parameters: %s", job_name, sanitized_params
+        "Submitting batch job '%s' with parameters: %s",
+        job_name,
+        mask_emails(str(sanitized_params)),
     )
     job_id = submit_batch_job(
         boto_session,

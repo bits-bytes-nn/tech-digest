@@ -17,10 +17,11 @@ scraping:
     - "https://www.amazon.science/index.rss"
     # Lists only the newest 20 posts (a few days' worth), so it does not
     # reach back a full week and crawl health logs it as truncated. To cover
-    # the whole week, add the blog's five post-type feeds, which together
+    # the whole week, use the blog's five post-type feeds INSTEAD, which together
     # carry every post: .../blogs/machine-learning/category/post-types/<type>/feed/
     # for announcements, technical-how-to, customer-solutions, best-practices
     # and thought-leadership. A post carried by several feeds is collected once.
+    # For AWS launches, add https://aws.amazon.com/blogs/aws/feed/ (the News Blog).
     - "https://aws.amazon.com/blogs/machine-learning/feed/"
     - "https://deepmind.google/blog/rss.xml" # was www.deepmind.com/blog/rss.xml (302 redirect)
     - "https://research.google/blog/rss/" # the index-page scraper stopped dating posts; the article body is fetched from each post page
@@ -74,6 +75,18 @@ summarization:
   # for a broad digest, where three cards from one blog reads like that vendor's
   # release notes rather than a curated issue.
   max_per_source: 2
+  # The same cap per product, as the filter names it (a model family for a model
+  # launch). For a single-vendor digest, where max_per_source does nothing.
+  # max_per_product: 1
+  # When more posts tie at the cut than there are slots, one extra call to the
+  # filtering model orders the tied posts against each other; off, the filter's
+  # impact and then publication time decide.
+  editorial_ranking: true
+  # A second pass checks each finished summary against the summarization
+  # prompt's final-check list (one call per article, no thinking). It keeps the
+  # draft if the review dropped code, a table or an image, or changed its length
+  # by more than a correction would.
+  review_summaries: true
   # Send the relevance filter the article's visible TEXT instead of its raw HTML.
   # Markup is most of a page's tokens (one page: 77,417 chars of HTML around 5,669
   # chars of article; the cost measurement is in docs/CHANGELOG.md), and the

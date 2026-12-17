@@ -2,7 +2,7 @@
   "description": "Labeled eval set for the AMAZON filtering criteria that prod runs. Items are synthetic-but-representative: each mirrors a kind of post the prod feeds (AWS ML blog, Amazon Science) actually carry, written fresh rather than copied. Labels follow the rubric's wording and were fixed before any live run. Bands: included/high/strong/moderate/weak/reject; 'included' is the included-topic anchors, so a launch scored as ordinary content is a miss.",
   "criteria": "amazon",
   "included_topics": [
-    "Announcements of newly launched AWS AI services, features or models, including posts that introduce a new feature through a worked example (not tutorials that only use existing features, customer case studies or roundups)"
+    "Announcements of newly launched AWS AI services, features or models, including posts that introduce a new feature through a worked example and posts that announce several new launches at once (not tutorials that only use existing features, customer case studies or roundups of launches announced earlier)"
   ],
   "excluded_topics": [
     "Quantum Computing"
@@ -49,6 +49,13 @@
       "title": "ICYMI: What shipped for AI builders on AWS in August",
       "link": "https://aws.amazon.com/blogs/machine-learning/icymi-what-shipped-for-ai-builders-in-august/",
       "content": "Here is everything that landed for AI builders on AWS last month. Amazon Bedrock added three new models from partner providers and expanded batch inference to two more Regions. AgentCore gained a browser tool update and new observability dashboards. SageMaker AI introduced faster endpoint startup for some container images. Strands Agents released version 1.9 with improved streaming. Amazon Q Developer can now explain more AWS errors in the console. Each item links to its launch page for details. Whether you are just starting out or scaling to production, these updates make it easier than ever to build with generative AI on AWS. Check out the links below, try the new features in your account, and tell us what you build. See you next month for another recap of the latest AI launches on AWS."
+    },
+    {
+      "id": "launch-event-announcements",
+      "expected_band": "included",
+      "title": "AWS opens new paths for agent builders",
+      "link": "https://aws.amazon.com/blogs/aws/aws-opens-new-paths-for-agent-builders/",
+      "content": "Today at our annual developer conference we are announcing four new capabilities for teams building AI agents on AWS. Amazon Bedrock AgentCore Memory Graphs, available in preview today, stores what an agent learns across sessions as a typed graph instead of flat text, so an agent can answer 'which tickets did this customer escalate last quarter' with a single traversal; you create a graph with one API call and attach it to an existing agent runtime. A new open-weight model family, Halyard, joins Amazon Bedrock in three sizes; the largest supports a 1M-token context and native tool calling, and it is priced per token with no provisioned capacity required. Amazon SageMaker AI adds serverless reinforcement fine-tuning: you supply a reward function as a Lambda and a dataset in S3, and SageMaker runs the policy optimization and returns a deployable model. Finally, AWS Guardian, a new service, reviews an agent's planned tool calls against IAM-style policies before they run and records every decision for audit. Each capability is available today in US East (N. Virginia) and US West (Oregon), with more Regions to follow. Below we walk through what each one does and how they fit together when you take an agent from prototype to production."
     },
     {
       "id": "deep-aws-implementation-guide",

@@ -1,4 +1,5 @@
-"""Small, unrelated helpers shared across the app."""
+"""LLM call plumbing shared by the services: batched calls with a sequential
+fallback, the retry policy, and the tag parser for model output."""
 
 import functools
 import math

@@ -191,6 +191,9 @@ class PostFetcher(Protocol):
     #: Items this fetcher last offered BEFORE date filtering. Set by ``fetch``; see
     #: ``SourceHealth.candidates`` for why the collector records it.
     candidates: int | None
+    #: The oldest dated item offered is newer than the window start, so the
+    #: listing may have dropped part of the window (``SourceHealth.truncated``).
+    truncated: bool
 
     def fetch(self, start_date: datetime, end_date: datetime) -> list[Post]: ...
 
@@ -224,7 +227,7 @@ class RssFetcher:
                     bozo_exc = feed.get("bozo_exception")
                     is_encoding_error = isinstance(bozo_exc, CharacterEncodingOverride)
                     (logger.warning if is_encoding_error else logger.error)(
-                        f"Error parsing feed '{self.rss_url}': {bozo_exc}"
+                        "Error parsing feed '%s': %s", self.rss_url, bozo_exc
                     )
                     # A non-encoding bozo error on a feed with no usable entries
                     # is a genuine fetch/parse failure (e.g. HTTP error page,
@@ -330,6 +333,9 @@ class GenericPageScraper:
         self.page_url = page_url
         self.source_url = page_url
         self.candidates: int | None = None
+        # An index page shows its own window of cards; nothing here measures
+        # whether it reaches back to the window start.
+        self.truncated = False
         self._dated = 0
 
     def _parse_date(self, text: str) -> datetime | None:
@@ -457,7 +463,7 @@ class PostCollector:
 
     def collect_posts(self, start_date: datetime, end_date: datetime) -> list[Post]:
         logger.info(
-            f"Collecting posts from '{start_date.date()}' to '{end_date.date()}'"
+            "Collecting posts from '%s' to '%s'", start_date.date(), end_date.date()
         )
         self.report = CrawlReport()
         all_posts: list[Post] = []

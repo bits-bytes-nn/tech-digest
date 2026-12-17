@@ -69,11 +69,10 @@ SOURCE_MAPPING: dict[str, SourceType] = {
     # NOTE: add new sources here
 }
 
-# Tried after ``datetime.fromisoformat``, which already covers every ISO
-# shape: RFC 822 for feeds, "May 29, 2026" for index pages.
+# Tried after ``datetime.fromisoformat`` (every ISO shape) and
+# ``parsedate_to_datetime`` (RFC 822, the feed format): the dates index pages
+# print, "May 29, 2026" and "Jan 5, 2026".
 DATE_FORMATS: tuple[str, ...] = (
-    "%a, %d %b %Y %H:%M:%S GMT",
-    "%a, %d %b %Y %H:%M:%S %z",
     "%b %d, %Y",
     "%B %d, %Y",
 )
@@ -98,10 +97,16 @@ class Post(BaseModel):
     # The product the filter names as the post's subject; the per-product cap
     # groups by it. Run state, not part of the saved post.
     product: str = Field(default="", exclude=True)
+    # The filter's one-line note on the post; the editorial ranking reads it.
+    filter_reason: str = Field(default="", exclude=True)
     # The filter's 1-3 read of how many readers want this news this week (0 =
     # not given). It breaks ties between equal scores, so it is saved with the
     # post: the renderer orders the issue by the same key the selection used.
     impact: int = Field(default=0, ge=0, le=3)
+    # Place in the editorial ranking (higher = earlier; 0 = not ranked), set only
+    # when more posts tie at the cut than there are slots. Saved for the same
+    # reason as impact.
+    editorial_rank: int = Field(default=0, ge=0)
     # The feed carried only a teaser and the article page could not be read
     # (blocked, failed or unparseable). Crawl health counts these per source; it
     # is run state, not part of the saved post.
@@ -285,12 +290,18 @@ def product_key(name: str) -> str:
 
 class _Ranked(Protocol):
     score: float
+    editorial_rank: int
     impact: int
     published_date: Any
 
 
-def relevance_key(item: _Ranked) -> tuple[float, int, Any]:
+def relevance_key(item: _Ranked) -> tuple[float, int, int, Any]:
     """Rank order for posts and article cards: score, then the filter's impact,
-    then recency. The rubric's few anchors tie often; impact separates a major
-    launch from a minor one, and recency keeps the order deterministic."""
-    return (item.score, item.impact, item.published_date)
+    then the editorial ranking, then recency.
+
+    The rubric's few anchors tie often, and impact (1-3) mostly reads 2, so many
+    posts share both. Each filter call sees one post and cannot compare them; the
+    editorial ranking does (``editorial_candidates``). Where it did not run every
+    rank is 0, and recency keeps the order deterministic.
+    """
+    return (item.score, item.impact, item.editorial_rank, item.published_date)

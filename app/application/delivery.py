@@ -12,6 +12,7 @@ from app.configs import Config
 from app.domain.alarms import validate_emails
 from app.domain.constants import Language, LocalPaths, S3Paths
 from app.domain.newsletter import header_title
+from app.domain.text import mask_emails
 from app.logger import logger
 
 # SES caps this account at 1 message per second (MaxSendRate, checked
@@ -269,15 +270,17 @@ def _send_emails_to_recipients(
             outcome.skipped += 1
             delivered.append(recipient)
             logger.info(
-                "Skipping '%s': this issue was already delivered to them.", recipient
+                "Skipping '%s': this issue was already delivered to them.",
+                mask_emails(recipient),
             )
             continue
         if recipient.strip().lower() in blocked:
             outcome.suppressed += 1
             logger.warning(
                 "Skipping '%s': on the SES suppression list (bounced or "
-                "complained); remove it from the recipients file.",
-                recipient,
+                "complained); remove it from the recipients file (the full "
+                "address: aws sesv2 list-suppressed-destinations).",
+                mask_emails(recipient),
             )
             continue
         outcome.attempted += 1

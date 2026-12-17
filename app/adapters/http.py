@@ -192,7 +192,7 @@ def try_request(
         except RequestException as e:
             resp = getattr(e, "response", None)
             status = getattr(resp, "status_code", None)
-            transient = status in (429, 500, 502, 503, 504) or status is None
+            transient = _is_transient(e, status)
             if transient and attempt < max_attempts - 1:
                 # Exponential backoff, or Retry-After (429) when present: an
                 # immediate re-fire against a rate limiter just earns another 429.
@@ -209,6 +209,25 @@ def try_request(
             logger.warning("Request to '%s' failed: %s", url, e)
             return None
     return None
+
+
+def _is_transient(error: RequestException, status: int | None) -> bool:
+    """Whether a retry can succeed: a rate limit, a 5xx, a timeout or a dropped
+    connection. A certificate failure, a bad URL or an undecodable body fails the
+    same way every time, so it is not retried."""
+    if status is not None:
+        return status in (429, 500, 502, 503, 504)
+    if isinstance(error, requests.exceptions.SSLError):
+        return False
+    return isinstance(
+        error,
+        (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+            # The connection dropped while the body was read ("IncompleteRead").
+            requests.exceptions.ChunkedEncodingError,
+        ),
+    )
 
 
 def _retry_delay(response: requests.Response | None, attempt: int) -> float:

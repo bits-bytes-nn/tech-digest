@@ -32,6 +32,11 @@ BATCH_RUNNABLE_LIMIT_MINUTES: int = 120
 
 
 class EnvVars(str, Enum):
+    # What the image was built from, stamped at synth (scripts/deploy_infra.py)
+    # and logged in RUN_SUMMARY: the stage config ships inside the image but is
+    # not in git, so its hash is the only record of which one ran.
+    BUILD_COMMIT = "BUILD_COMMIT"
+    BUILD_CONFIG_SHA256 = "BUILD_CONFIG_SHA256"
     CONFIG_FILE_SUFFIX = "CONFIG_FILE_SUFFIX"
     LANGCHAIN_API_KEY = "LANGCHAIN_API_KEY"
     LANGCHAIN_TRACING_V2 = "LANGCHAIN_TRACING_V2"
