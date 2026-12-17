@@ -85,7 +85,7 @@ together, and `tests/test_architecture.py` checks the rule
 | Module | Responsibility |
 | --- | --- |
 | `adapters/feeds.py` | RSS parsing + HTML scraping (BeautifulSoup4), per-source health tracking |
-| `application/summarize.py` | Content gate → relevance filter → rank/cap → summarize, all via Bedrock |
+| `application/summarize.py` | Content gate → relevance filter → rank/cap (editorial tie call) → summarize → review → shorten; every step but the gate on Bedrock |
 | `adapters/bedrock.py` | Bedrock model capability registry + LangChain chat-model construction, cost-attribution profiles |
 | `domain/quality_metrics.py` | Deterministic output-quality rubric (pure functions) |
 | `domain/eval_metrics.py` | Filtering-score metrics (pure functions) |
@@ -106,8 +106,9 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API key (a SecureString you put yourself) and Batch
   queue/definition names.
 - **SES**. newsletter delivery. **SNS** — alerts, sent only when something goes wrong.
-- **Bedrock (us-west-2)**. GPT-6.1 Sol (filter), Claude Sonnet 5.5 (summarize), Claude
-  Haiku 5.5 (greeting, title casing and output repair). Any model in the `LanguageModelId`
+- **Bedrock (us-west-2)**. GPT-6.1 Sol (filter, editorial tie ranking), Claude Sonnet 5.5
+  (summarize, review, shortening), Claude Haiku 5.5 (greeting, title casing and output
+  repair). Calls go through the Bedrock Runtime Converse/InvokeModel APIs. Any model in the `LanguageModelId`
   catalog in [`app/domain/constants.py`](./app/domain/constants.py) is selectable per
   stage, including OpenAI GPT-6 models; per-model request rules (thinking
   off-switches, effort, the GPT dialect) are in design.md §8.
@@ -125,9 +126,10 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 ## 📋 Configuration
 
-Create `app/configs/config-{stage}.yaml` (e.g. `config-dev.yaml`). The four
-top-level sections map to the Pydantic models in
-[`app/configs/config.py`](./app/configs/config.py):
+Copy `app/configs/config-template.yaml` to `app/configs/config-{stage}.yaml` (e.g.
+`config-dev.yaml`) and fill in `s3_bucket_name` and `sender`; the template documents every
+key. The excerpt below shows the keys most often changed; the four top-level sections map
+to the Pydantic models in [`app/configs/config.py`](./app/configs/config.py):
 
 ```yaml
 resources:
@@ -187,9 +189,6 @@ inference profile per configured model, and model resolution prefers it. A missi
 profile falls back to the system-defined id. Each call also logs
 `LLM usage stage=... model=... input=... output=...` per pipeline stage.
 
-- `application-inference-profile` is a different IAM resource type from
-  `inference-profile`; the policy must grant both, or every call is `AccessDenied`
-  once a profile exists.
 - Activate the `Project` cost allocation tag under **Billing → Cost allocation tags**
   (takes up to 24h, not retroactive).
 
@@ -218,8 +217,9 @@ error rather than falling back to the full recipients list.
 ### Test & quality gates
 
 ```bash
-# Install dev tooling (ruff, mypy, pytest)
-pip install -e ".[dev]"
+# Install dev tooling (ruff, mypy, pytest), pinned to the lock like CI
+pip install -r requirements.txt -c app/requirements.lock
+pip install -e ".[dev]" -c app/requirements.lock
 
 # Lint, format-check, type-check, and test
 ruff check .
@@ -227,19 +227,21 @@ ruff format --check .
 mypy app scripts             # the package (main.py / run_batch.py included) and the tools
 pytest                       # fast, offline unit/integration suite
 
-# Output-quality rubric over a generated run. Scoring is deterministic, offline
-# and free; --regenerate is the exception and makes real Bedrock calls.
-# Each dimension maps onto one summarization-prompt rule, so a low score says
-# which instruction to change. The overall score averages the graded dimensions;
-# contract checks (structure, lede, captions...) are listed as violations. Two
-# graded ones — translationese and cliche — score a rate rather than presence, since the phrasing they catch is
-# ordinary Korean at low frequency. --compare diffs two runs to verify an edit.
+# Output-quality rubric over a generated run: deterministic, offline and free
+# (--regenerate makes Bedrock calls). Each dimension maps onto one prompt rule;
+# dimensions and scoring are in design.md §10. --compare diffs two runs.
 python scripts/eval_summary_quality.py --date 2026-08-19
 python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
 
 # A/B a prompt edit on identical input: re-summarize a past run's stored articles
 # with the current prompt and diff the rubric. COSTS MONEY (one call per article).
 python scripts/eval_summary_quality.py --regenerate 2026-08-19
+
+# Filter eval set: a free dry run (CI runs it), or live with a gate of on-anchor
+# >= 99%, min_score decision >= 90% and included-topic recall >= 75% (COSTS MONEY).
+# --model scores with another filter model, to compare candidates on the same set.
+python scripts/eval_filtering.py --eval-set amazon
+python scripts/eval_filtering.py --eval-set amazon --live --stage prod
 
 # Judge a filter-rubric edit on real candidates, without labels: freeze recent
 # weeks' candidates, score them before and after the edit (COSTS MONEY), and list
@@ -250,7 +252,9 @@ python scripts/replay_filter.py score --stage prod --label after
 python scripts/replay_filter.py compare --stage prod before after
 ```
 
-CI runs the dependency audit and the lint, format, type and test gates on pushes to `main`, on every pull request and weekly ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
+CI runs the dependency audit, the lint, format, type and test gates, a dry run of the
+filtering eval and `cdk synth` on pushes to `main`, on every pull request and weekly
+([`ci.yml`](./.github/workflows/ci.yml)); `workflow-lint.yml` runs actionlint.
 The output-quality rubric needs a generated run, so it is run by hand.
 
 ---

@@ -84,8 +84,9 @@ summarization:
   editorial_ranking: true
   # A second pass checks each finished summary against the summarization
   # prompt's final-check list (one call per article, no thinking). It keeps the
-  # draft if the review dropped code, a table or an image, or changed its length
-  # by more than a correction would.
+  # draft if the review added or renamed a section, deleted more than two, lost
+  # code, a table or an image outside a deleted section, or left the length
+  # outside 60-105% of the draft.
   review_summaries: true
   # Send the relevance filter the article's visible TEXT instead of its raw HTML.
   # Markup is most of a page's tokens (one page: 77,417 chars of HTML around 5,669
@@ -108,11 +109,11 @@ summarization:
   # on an adaptive model only logs that it is ignored.
   # filtering_thinking_budget_tokens: 4096
   # summarization_thinking_budget_tokens: 8192
-  # Reasoning depth for newer models (Sonnet 5+ / Opus 4.7+ / Fable 5.1 / GPT-6 / 6.1):
+  # Reasoning depth for newer models (Sonnet 5+ / Opus 4.7+ / Fable 5.x / GPT-6.x):
   #   low | medium | high | xhigh | max
   # Blank = model default ("medium" on Opus 5.5, Haiku 5.5 and the GPT models, "high"
   # elsewhere). Applies only while thinking is on — except on models that cannot
-  # stop thinking (Opus 5.5, Fable 5.1, GPT-6.1 Sol, GPT-6 Astra), which get it
+  # stop thinking (Opus 5.5, Fable 5.x, GPT-6.1 / 6.2 Sol, the Astra models), which get it
   # with *_enable_thinking False too. Ignored by the budget-thinking models
   # (Haiku 4.5, Sonnet 4.6, Opus 4.5 / 4.6).
   thinking_effort:

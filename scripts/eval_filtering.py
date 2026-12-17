@@ -4,7 +4,8 @@ Measures, per article (scored ``--repeats`` times): adherence to the rubric's
 anchors, alignment with the expected quality band, and reproducibility (determinism,
 band stability, spread).
 
-Only the anchor and band-alignment checks are GATED. Exact determinism is reported
+Only the anchor, min_score-decision and included-recall checks are GATED; band
+alignment is reported. Exact determinism is reported
 but not gated: models from Sonnet 5 on expose no sampling controls, so greedy
 decoding cannot be requested and repeated scorings of identical input differ.
 See the comment on the gate in ``main()`` for the measured numbers.

@@ -551,11 +551,13 @@ NEW_GENERATION = [
     LanguageModelId.CLAUDE_V5_5_SONNET,
     LanguageModelId.CLAUDE_V5_5_OPUS,
     LanguageModelId.CLAUDE_V5_1_FABLE,
+    LanguageModelId.CLAUDE_V5_2_FABLE,
 ]
 # What turns thinking off, per model that thinks when the field is omitted.
 # Measured against Bedrock (Converse, us-west-2) on 2026-10-10: Sonnet 5.5 400s on
 # "disabled" and names "between_tools" in the error; Opus 5.5 400s on both;
-# Fable 5.1's model card says thinking "cannot be disabled".
+# Fable 5.1's model card says thinking "cannot be disabled" (5.2 is assumed to
+# match: the account's data-retention mode refuses every request to it).
 THINKING_OFF = {
     LanguageModelId.CLAUDE_V5_SONNET: {"type": "disabled"},
     LanguageModelId.CLAUDE_V5_OPUS: {"type": "disabled"},
@@ -563,6 +565,7 @@ THINKING_OFF = {
     LanguageModelId.CLAUDE_V5_5_SONNET: {"type": "between_tools"},
     LanguageModelId.CLAUDE_V5_5_OPUS: None,
     LanguageModelId.CLAUDE_V5_1_FABLE: None,
+    LanguageModelId.CLAUDE_V5_2_FABLE: None,
 }
 SAMPLING_KEYS = ("temperature", "top_k", "top_p")
 
@@ -633,6 +636,7 @@ class TestClaude55AndFable51:
             (LanguageModelId.CLAUDE_V5_5_SONNET, "anthropic.claude-sonnet-5-5"),
             (LanguageModelId.CLAUDE_V5_5_OPUS, "anthropic.claude-opus-5-5"),
             (LanguageModelId.CLAUDE_V5_1_FABLE, "anthropic.claude-fable-5-1"),
+            (LanguageModelId.CLAUDE_V5_2_FABLE, "anthropic.claude-fable-5-2"),
         ],
     )
     def test_id_is_the_bedrock_base_id(self, model_id, value):
@@ -767,15 +771,11 @@ class TestThinkingOff:
         assert fields.get("thinking") == expected
 
 
-GPT_6 = [
-    LanguageModelId.GPT_6_1_SOL,
-    LanguageModelId.GPT_6_1_TERRA,
-    LanguageModelId.GPT_6_SOL,
-    LanguageModelId.GPT_6_LUNA,
-    LanguageModelId.GPT_6_ASTRA,
-]
+# Every OpenAI-dialect entry, so a newly registered GPT model is covered too.
+GPT_6 = [m for m, i in _LANGUAGE_MODEL_INFO.items() if i.request_dialect == "openai"]
 # Measured 2026-10-10 (Terra 2026-11-01): GPT-6 Sol, Luna and GPT-6.1 Terra accept
-# reasoning.effort "none"; GPT-6.1 Sol and Astra reject it and always reason.
+# reasoning.effort "none"; GPT-6.1 / 6.2 Sol and the Astra models reject it and
+# always reason (6.2 measured 2026-12-17).
 GPT_CAN_STOP_REASONING = {
     LanguageModelId.GPT_6_SOL,
     LanguageModelId.GPT_6_LUNA,

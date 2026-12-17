@@ -1088,7 +1088,8 @@ class SummaryLengthPrompt(BasePrompt):
 
     The budget is stated in the summarization prompt, and the model still runs a
     long, dense article a quarter over it. Length is something code measures
-    exactly, so an over-long summary is sent back once with the measured count.
+    exactly, so an over-long summary is sent back, at most twice, with the measured
+    count and a target.
     """
 
     input_variables: list[str] = ["summary", "measured", "limit", "target", "cut"]
