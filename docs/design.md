@@ -252,7 +252,7 @@ tech-digest/
 - `included_topics` / `excluded_topics`: 필터의 방향을 미세 조정합니다.
 - `filtering_model_id` / `summarization_model_id` / `greeting_model_id`: 단계별
   Bedrock 모델 ID(Claude 또는 GPT). **세 값 모두 필수이고 기본값이 없습니다.** 템플릿과
-  배포된 두 스테이지는 GPT-6.1 Sol / Sonnet 5.5 / Haiku 5.5를 씁니다(필터 모델을 고른 이유는 §9).
+  배포된 두 스테이지는 GPT-6.2 Sol / Sonnet 5.5 / Haiku 5.5를 씁니다(필터 모델을 고른 이유는 §9).
   `greeting_model_id`는 카드 제목 Title Case 정리(§12)에도 쓰입니다.
 - `filtering_enable_thinking` / `summarization_enable_thinking`(기본 False): 해당
   단계에서 확장 사고(extended thinking)를 켭니다.
@@ -744,10 +744,10 @@ Opus 5.5, Sonnet 5.5, Fable 5.1은 강제 도구 호출(`tool_choice`의 `any` �
 Sol·Terra, GPT-6 Sol·Luna·Astra를 Bedrock Runtime의 Converse API로 호출합니다(OpenAI 호환
 엔드포인트가 아닙니다). 직접 호출해 확인한 요청 계약은 Claude와 다릅니다.
 
-- `temperature`, `stopSequences`, Converse `cachePoint`를 모두 거부합니다. `cachePoint`는
-  `AccessDenied`로 거부되므로 `supports_prompt_caching=False`로 두고, 레거시 stop
-  sequence는 `supports_stop_sequences=False`인 모델에 보내지 않습니다. Bedrock의 암묵적
-  캐시는 그대로 적용됩니다.
+- `temperature`와 `stopSequences`를 거부합니다. 레거시 stop sequence는
+  `supports_stop_sequences=False`인 모델에 보내지 않습니다. Converse `cachePoint`는 처음 측정할
+  때 `AccessDenied`로 거부됐고, 지금은 받아들이지만 암묵적 캐시보다 더 읽히는 것이 없어
+  `supports_prompt_caching=False`로 둡니다. Bedrock의 암묵적 캐시는 그대로 적용됩니다.
 - 추론 깊이는 `additionalModelRequestFields.reasoning.effort`(`low`-`max`)입니다.
   `thinking`이나 `output_config`를 보내면 안 됩니다. effort를 비워 두면 모델 기본값
   `medium`으로 추론합니다.
@@ -896,7 +896,7 @@ system/human 템플릿과 선언된 입력·출력 변수를 담는 frozen 데�
 들어가면 모든 호출이 쓰기 할증(정상 입력의 1.25배)만 내기 때문입니다. 숫자를 박아 넣지 않고
 설정에서 유도하므로, `max_posts`를 올리면 캐싱이 저절로 다시 켜집니다. 필터링은 수집된 글
 전부를 청크로 나눠 돌기 때문에 뒤쪽 청크가 앞쪽이 쓴 캐시를 읽습니다. 배포된 설정에서는
-요약 캐싱이 꺼지고, 필터 모델 GPT-6.1 Sol은 캐싱을 받지 않으므로 필터링 캐싱도 쓰이지 않습니다.
+요약 캐싱이 꺼지고, 필터 모델(GPT 계열)은 캐시 지점 없이 Bedrock의 암묵적 캐시만 씁니다.
 
 캐싱은 모델의 `supports_prompt_caching` 역량을 보고 켭니다. 정적 프리픽스 안에 매번
 바뀌는 값이 들어가면 호출마다 캐시가 깨지므로, 토픽 목록처럼 한 실행 동안 고정된
@@ -953,11 +953,12 @@ False). 점수·사유만 내는 답에 사고 토큰을 쓸 이유가 없고, �
 않기 때문입니다. Claude 5 세대는 `thinking` 필드를 빼는 것만으로는 사고가 꺼지지 않으므로,
 팩토리가 `thinking_off_type`을 실제로 보냅니다(§8).
 
-**필터 모델은 GPT-6.1 Sol입니다.** 루브릭은 같은 콘텐츠가 매번 같은 점수를 받아야 한다고
-말하는데, Claude 5 세대는 샘플링 파라미터를 받지 않아 그리디 디코딩을 요청할 수 없습니다.
-같은 실제 후보를 두 번 채점했을 때 GPT-6.1 Sol의 밴드 변동이 Sonnet 5.5보다 훨씬 적었고
-출력 토큰은 3분의 1이었습니다(측정 기록은 CHANGELOG). GPT
-모델은 프롬프트 캐싱을 받지 않으므로 필터 호출은 캐시 없이 나갑니다. 다른 모델로 바꾸기 전에는
+**필터 모델은 GPT-6.2 Sol입니다.** 루브릭은 같은 콘텐츠가 매번 같은 점수를 받아야 한다고
+말하는데, Claude 5 세대와 GPT 모델 모두 샘플링 파라미터를 받지 않아 그리디 디코딩을 요청할 수
+없습니다. 그래서 모델은 같은 실제 후보를 두 번 채점했을 때 `min_score`를 넘나드는 글이 가장 적은
+쪽으로 고릅니다. GPT 계열은 Sonnet 5.5보다 훨씬 덜 흔들렸고, GPT-6.2 Sol은 GPT-6.1 Sol보다 덜
+흔들리면서 출력 토큰도 적었습니다(측정 기록은 CHANGELOG). 필터 호출에는 캐시 지점을 넣지 않습니다.
+넣어도 Bedrock의 암묵적 캐시보다 더 읽히는 것이 없었기 때문입니다. 다른 모델로 바꾸기 전에는
 `scripts/replay_filter.py score --model <id>`로 설정을 건드리지 않고 실제 후보를 채점해
 라인업과 흔들림을 비교하세요.
 
@@ -2111,18 +2112,18 @@ PR로만 바뀝니다.
   `ChatBedrockConverse`가 Claude 응답의 `cache_creation`을 보고하지 않아서 `TokenUsageLogger`가
   0을 찍습니다. 캐시가 도는지는 `cache_read`로 판단하세요. 필터링의 첫 청크는 냉 캐시라 read가
   0이고, 이후 청크에서 read가 찍히면 정상입니다.
-- **GPT 필터 호출의 `cache_write`는 입력 토큰과 거의 같게 찍히지만 할증은 아닙니다.** GPT-6.1 Sol은
-  캐시 지점을 받지 않고, Bedrock이 프롬프트를 자동으로 캐시해 그 양을 `cache_write`로 보고합니다.
-  이 캐시는 프롬프트 전체가 같을 때만 읽힙니다. 2,100토큰짜리 system 프리픽스가 같아도 글 본문이
-  다르면 읽지 못했습니다(2026-11-15 측정). 그래서 필터 프롬프트의 배치를 바꿔도 비용은 줄지
-  않습니다. Cost Explorer에는 이 모델의 일반 입력 사용 유형이 따로 없고 입력 전부가 cache-write로
+- **GPT 필터 호출의 `cache_write`는 입력 토큰과 거의 같게 찍히지만 할증은 아닙니다.** 필터 호출은
+  캐시 지점을 보내지 않고, Bedrock이 프롬프트를 자동으로 캐시해 그 양을 `cache_write`로 보고합니다.
+  실제 필터 프롬프트에서는 같은 글을 다시 채점할 때만 읽혔고, 루브릭이 같아도 글 본문이 다르면
+  읽지 못했습니다. 캐시 지점을 넣은 요청도 암묵적 캐시와 읽힌 양이 같았습니다(측정 기록은
+  CHANGELOG). 그래서 캐시 지점을 넣거나 필터 프롬프트의 배치를 바꿔도 비용은 줄지 않습니다. Cost Explorer에는 이 모델의 일반 입력 사용 유형이 따로 없고 입력 전부가 cache-write로
   잡히므로, 이 값은 입력 단가 그대로로 봅니다(추정).
 - **요약 단계의 프롬프트 캐싱은 꺼져 있습니다.** 요약 배치는 동시성보다 작아 모든 호출이 냉
   캐시에서 출발하고 주간 실행은 캐시 수명을 넘습니다. 적중이 가능할 때만 켜지므로(§9) 쓰기
   할증을 헛되게 내지는 않습니다.
 - **저빈도 소스**(예: `eugeneyan.com`)는 게시 주기가 낮아 자주 `EMPTY`로 나타납니다. 제거
   대상이 아니라 관찰 대상입니다.
-- **필터링 점수가 완전히 재현되지는 않습니다.** GPT-6.1 Sol도 temperature를 받지 않아, 같은
+- **필터링 점수가 완전히 재현되지는 않습니다.** GPT-6.2 Sol도 temperature를 받지 않아, 같은
   후보를 다시 채점하면 일부 글의 밴드가 바뀝니다(§9).
 - **응답이 멈춘 호출은 한 번에 5분을 잡아먹습니다.** 모든 Bedrock 호출의 읽기 제한은
   300초입니다(`BOTO_READ_TIMEOUT`, 사고를 켠 긴 요약 출력에 맞춘 값). botocore는 재시도하지 않고

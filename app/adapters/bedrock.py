@@ -238,9 +238,10 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
         thinks_when_omitted=True,
     ),
     # OpenAI GPT-6 generation, through Converse. Measured against Bedrock on
-    # 2026-10-10 (us-west-2): every one rejects temperature, stopSequences and a
-    # Converse cachePoint (the last with AccessDenied, so prompt caching must stay
-    # off — Bedrock still applies its implicit cache). Depth is
+    # 2026-10-10 (us-west-2): every one rejects temperature and stopSequences. A
+    # Converse cachePoint was refused with AccessDenied then; on 2026-12-17 it was
+    # accepted but read no more than Bedrock's implicit cache does, so prompt
+    # caching stays off. Depth is
     # ``reasoning.effort`` low|medium|high|xhigh|max; "none" turns reasoning off
     # on GPT-6 Sol and Luna but is rejected by GPT-6.1 Sol and Astra, which always
     # reason. Each model reasons at "medium" by default. Output is capped at 64K

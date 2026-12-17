@@ -245,6 +245,7 @@ class TestNewestModelsAreSelectable:
             "anthropic.claude-sonnet-5-5",
             "anthropic.claude-opus-5-5",
             "anthropic.claude-fable-5-1",
+            "openai.gpt-6.2-sol",
             "openai.gpt-6.1-sol",
             "openai.gpt-6-sol",
             "openai.gpt-6-luna",
@@ -286,7 +287,7 @@ class TestNewestModelsAreSelectable:
 
     def test_the_template_defaults_to_the_chosen_models(self):
         section = self._summarization("config-template.yaml")
-        assert section["filtering_model_id"] == LanguageModelId.GPT_6_1_SOL.value
+        assert section["filtering_model_id"] == LanguageModelId.GPT_6_2_SOL.value
         assert (
             section["summarization_model_id"]
             == LanguageModelId.CLAUDE_V5_5_SONNET.value

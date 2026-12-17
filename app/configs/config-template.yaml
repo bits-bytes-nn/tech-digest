@@ -50,10 +50,10 @@ summarization:
   filtering_criteria: all
   included_topics: # list of included topics
   excluded_topics: # list of excluded topics
-  # The filter runs on GPT-6.1 Sol: re-scoring the same real candidates changed
-  # the band of 2% of posts on it against 15% on Sonnet 5.5, which has no
-  # sampling controls (design.md §9). Any LanguageModelId works here.
-  filtering_model_id: openai.gpt-6.1-sol
+  # The filter runs on GPT-6.2 Sol: re-scoring the same real candidates moved the
+  # fewest posts across min_score of the models compared (design.md §9). Any
+  # LanguageModelId works here.
+  filtering_model_id: openai.gpt-6.2-sol
   filtering_enable_thinking: False
   summarization_model_id: anthropic.claude-sonnet-5-5
   summarization_enable_thinking: False
