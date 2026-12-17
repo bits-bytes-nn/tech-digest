@@ -34,10 +34,10 @@ Amazon Bedrock 기반(필터 GPT-6.1 Sol, 요약 Claude) · AWS 위에서 CDK로
   분량 예산과 템플릿 마크업 무게를 함께 조율해 그 아래로 유지하고, 잘릴 크기라면
   빌드가 경고합니다.
 - **크롤 헬스 모니터링**. 모든 소스의 페치 상태를 추적하다가 소스가 실패하거나
-  **걸러낼 것을 아무것도 내놓지 못하면** 알림을 띄웁니다. 그러지 않으면 이전한 피드와
-  깨진 스크레이퍼가 조용한 블로그와 구별되지 않고, 정상적인 주에도 소스 대부분이
-  비어 있습니다. 조용한 블로그는 절대 알림을 띄우지 않으며, AWS 송신 IP에서 상시
-  실패하는 소스는 허용 목록으로 빼서 알람이 계속 조치 가능한 상태로 남습니다.
+  **걸러낼 것을 아무것도 내놓지 못하면** 알림을 띄웁니다. 이전한 피드나 깨진
+  스크레이퍼는 조용한 블로그와 겉보기가 같고, 정상적인 주에도 소스 대부분은 새 글이 없기
+  때문입니다. 조용한 블로그로는 알림이 가지 않고, AWS 송신 IP에서 늘 실패하는 소스는
+  허용 목록으로 빼서 알림이 오면 늘 손쓸 일이 있게 합니다.
 - **관리형 인프라**. EC2 스팟을 먼저 쓰고 온디맨드로 넘어가는 AWS Batch 위에서 돌아가며,
   EventBridge로 스케줄링하고 AWS CDK로 코드화합니다.
 - **이메일 템플릿**. 다크모드, 소스별 로고, 점수 배지, 캡션 달린 이미지, 그리고
@@ -74,14 +74,14 @@ Amazon Bedrock 기반(필터 GPT-6.1 Sol, 요약 Claude) · AWS 위에서 CDK로
 ### 핵심 구성 요소
 
 `app/` 아래 코드는 세 계층으로 나뉩니다. `domain/`은 입출력이 없는 규칙, `application/`은
-`application/ports.py`의 인터페이스에 대고 쓴 서비스, `adapters/`는 Bedrock·AWS·웹·템플릿과
-말하는 코드입니다. 의존은 안쪽으로만 향하고, `main.py`가 계층을 연결하며,
+`application/ports.py`의 인터페이스만 보고 작성한 서비스, `adapters/`는 Bedrock·AWS·웹·템플릿을
+호출하는 코드입니다. 의존은 안쪽으로만 향하고, `main.py`가 계층을 연결하며,
 `tests/test_architecture.py`가 이 규칙을 검사합니다([design.md §3](./docs/design.md#3-저장소-구조)).
 
 | 모듈 | 책임 |
 | --- | --- |
 | `adapters/feeds.py` | RSS 파싱 + HTML 스크레이핑(BeautifulSoup4), 소스별 헬스 추적 |
-| `application/summarize.py` | 콘텐츠 게이트 → 관련성 필터 → 랭킹/캡 → 요약까지, 모두 Bedrock으로 |
+| `application/summarize.py` | 콘텐츠 게이트 → 관련성 필터 → 랭킹/캡(동점 편집 순위) → 요약 → 검토 → 축약. 게이트를 뺀 단계는 Bedrock 호출 |
 | `adapters/bedrock.py` | Bedrock 모델 역량 레지스트리 + LangChain 채팅 모델 생성, 비용 귀속 프로파일 |
 | `domain/quality_metrics.py` | 결정적 출력 품질 루브릭 (순수 함수) |
 | `domain/eval_metrics.py` | 필터 점수 지표 (순수 함수) |
@@ -102,8 +102,9 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API 키(직접 넣는 SecureString)와 Batch 큐/정의 이름을
   저장합니다.
 - **SES**로 뉴스레터를 전달하고, **SNS**로는 문제가 있을 때만 알림을 보냅니다.
-- **Bedrock(us-west-2)**. GPT-6.1 Sol(필터), Claude Sonnet 5.5(요약), Claude Haiku 5.5(인사말,
-  제목 Title Case, 출력 복구). [`app/domain/constants.py`](./app/domain/constants.py)의 `LanguageModelId`
+- **Bedrock(us-west-2)**. GPT-6.1 Sol(필터, 동점 편집 순위), Claude Sonnet 5.5(요약, 검토, 축약),
+  Claude Haiku 5.5(인사말, 제목 Title Case, 출력 복구). 호출은 Bedrock Runtime의
+  Converse/InvokeModel API로 합니다. [`app/domain/constants.py`](./app/domain/constants.py)의 `LanguageModelId`
   카탈로그에 있는 모델은 OpenAI GPT-6 모델을 포함해 스테이지별로 골라 쓸 수 있습니다.
   모델별 요청 규칙(thinking 끄기 값, effort, GPT 호출 방식)은 design.md §8에 있습니다.
 
@@ -120,9 +121,10 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 ## 📋 설정
 
-`app/configs/config-{stage}.yaml`(예: `config-dev.yaml`)을 만드세요. 최상위 네 개
-섹션은 [`app/configs/config.py`](./app/configs/config.py)의 Pydantic 모델에 그대로
-대응합니다.
+`app/configs/config-template.yaml`을 `app/configs/config-{stage}.yaml`(예: `config-dev.yaml`)로
+복사하고 `s3_bucket_name`과 `sender`를 채우세요. 모든 키의 설명은 템플릿에 있습니다. 아래는
+자주 바꾸는 키만 발췌한 것이고, 최상위 네 섹션은
+[`app/configs/config.py`](./app/configs/config.py)의 Pydantic 모델에 대응합니다.
 
 ```yaml
 resources:
@@ -181,8 +183,6 @@ python scripts/put_inference_profiles.py --stage dev   # 계정/스테이지마�
 이를 우선합니다. 프로파일이 없으면 시스템 정의 ID를 씁니다. 모든 호출은 단계별로
 `LLM usage stage=... model=... input=... output=...`를 로그로 남깁니다.
 
-- `application-inference-profile`은 `inference-profile`과 다른 IAM 리소스 타입입니다. 정책이
-  둘 다 허용하지 않으면 프로파일이 생기는 순간부터 모든 호출이 `AccessDenied`가 됩니다.
 - Billing → 비용 할당 태그에서 `Project` 태그를 활성화해야 Cost Explorer에 나타납니다(최대
   24시간, 소급 적용 안 됨).
 
@@ -210,8 +210,9 @@ python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@exa
 ### 테스트 & 품질 게이트
 
 ```bash
-# 개발 도구 설치(ruff, mypy, pytest)
-pip install -e ".[dev]"
+# 개발 도구 설치(ruff, mypy, pytest). CI처럼 락에 맞춰 설치합니다
+pip install -r requirements.txt -c app/requirements.lock
+pip install -e ".[dev]" -c app/requirements.lock
 
 # 린트, 포맷 검사, 타입 검사, 테스트
 ruff check .
@@ -219,18 +220,21 @@ ruff format --check .
 mypy app scripts             # main.py·run_batch.py를 포함한 패키지와 도구 스크립트
 pytest                       # 빠른 오프라인 단위/통합 스위트
 
-# 생성된 실행 결과에 대한 출력 품질 루브릭. 채점은 결정적이고 오프라인이며 무료입니다.
-# --regenerate만 예외로 실제 Bedrock을 호출합니다.
-# 각 차원이 요약 프롬프트의 규칙 하나에 대응하므로, 낮은 점수는 어느 지시문을
-# 고쳐야 하는지를 알려줍니다. 종합 점수는 등급형 차원만 평균하고, 계약 검사(구조,
-# 리드, 캡션 등)는 위반으로 따로 표시합니다. 등급형 중 번역투와 상투구 두 차원은 빈도로
-# 채점합니다 — 적게 쓰면 평범한 한국어이기 때문입니다. --compare로 수정 효과 검증.
+# 생성된 실행 결과에 대한 출력 품질 루브릭. 결정적이고 오프라인이며 무료입니다
+# (--regenerate만 Bedrock을 호출). 차원마다 프롬프트 규칙 하나에 대응하고, 차원과
+# 채점 방식은 design.md §10에 있습니다. --compare는 두 실행을 비교합니다.
 python scripts/eval_summary_quality.py --date 2026-08-19
 python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
 
 # 프롬프트 수정을 같은 입력으로 A/B: 과거 실행에 저장된 기사를 현재 프롬프트로 다시
 # 요약해 루브릭을 비교합니다. 비용이 발생합니다(기사당 호출 1회).
 python scripts/eval_summary_quality.py --regenerate 2026-08-19
+
+# 필터 평가셋: 무료 드라이런(CI가 실행), 또는 실제 호출(비용 발생). 실제 호출의 기준은
+# 앵커 준수 99% 이상, min_score 결정 90% 이상, 포함 주제 재현율 75% 이상입니다.
+# --model로 다른 필터 모델을 같은 평가셋에서 비교할 수 있습니다.
+python scripts/eval_filtering.py --eval-set amazon
+python scripts/eval_filtering.py --eval-set amazon --live --stage prod
 
 # 필터 루브릭 수정을 라벨 없이 실제 후보로 판단: 최근 몇 주의 후보를 고정하고 수정 전후로
 # 채점한 뒤(비용 발생), 라인업이 바뀐 글을 확인합니다. 전체 절차는 스크립트 docstring에 있습니다.
@@ -240,8 +244,9 @@ python scripts/replay_filter.py score --stage prod --label after
 python scripts/replay_filter.py compare --stage prod before after
 ```
 
-CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간 일정에서 의존성 감사와 린트, 포맷, 타입,
-테스트 검사를 실행합니다([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)). 출력 품질 루브릭은 생성된
+CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간 일정에서 의존성 감사, 린트·포맷·타입·테스트
+검사, 필터 평가 드라이런과 `cdk synth`를 실행합니다([`ci.yml`](./.github/workflows/ci.yml)).
+`workflow-lint.yml`은 actionlint를 돌립니다. 출력 품질 루브릭은 생성된
 실행 결과가 있어야 하므로 직접 돌립니다.
 
 ---

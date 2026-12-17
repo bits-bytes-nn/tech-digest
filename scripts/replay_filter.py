@@ -146,7 +146,9 @@ def score(
     )
     session = boto3.Session(
         region_name=config.resources.bedrock_region_name,
-        profile_name=profile if profile is not None else config.resources.profile_name,
+        # '' means the ambient credentials, as in eval_filtering.py.
+        profile_name=(profile if profile is not None else config.resources.profile_name)
+        or None,
     )
     summarizer = Summarizer(
         BedrockLanguageModelFactory(boto_session=session),
@@ -320,7 +322,9 @@ def main() -> int:
     p.add_argument("--stage", default="dev")
     p.add_argument("--label", required=True)
     p.add_argument("--variant", choices=VARIANTS, default="base")
-    p.add_argument("--profile", default=None)
+    p.add_argument(
+        "--profile", default=None, help="AWS profile; '' uses ambient credentials"
+    )
     p.add_argument("--model", default=None, help="filtering model id override")
     p = sub.add_parser("compare")
     p.add_argument("--stage", default="dev")

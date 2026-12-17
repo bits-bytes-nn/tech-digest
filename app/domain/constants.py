@@ -76,8 +76,12 @@ class LanguageModelId(str, Enum):
     CLAUDE_V5_OPUS = "anthropic.claude-opus-5"
     CLAUDE_V5_5_OPUS = "anthropic.claude-opus-5-5"
     CLAUDE_V5_1_FABLE = "anthropic.claude-fable-5-1"
+    CLAUDE_V5_2_FABLE = "anthropic.claude-fable-5-2"
     # OpenAI GPT-6 generation on Bedrock (Converse). Astra is the top tier, Sol the
     # general-purpose tier, Luna the low-cost tier for repeatable work at scale.
+    GPT_6_3_ASTRA = "openai.gpt-6.3-astra"
+    GPT_6_2_ASTRA = "openai.gpt-6.2-astra"
+    GPT_6_2_SOL = "openai.gpt-6.2-sol"
     GPT_6_1_SOL = "openai.gpt-6.1-sol"
     GPT_6_1_TERRA = "openai.gpt-6.1-terra"
     GPT_6_SOL = "openai.gpt-6-sol"

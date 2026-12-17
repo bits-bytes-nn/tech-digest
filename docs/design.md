@@ -66,10 +66,12 @@ Tech Digest는 AI/ML 엔지니어링 블로그의 새 글을 매주 모아 골�
 2. **게이트** 본문이 너무 빈약해서 제대로 된 요약이 나올 수 없는 글을 미리
    걸러냅니다. LLM을 부르기 전에 거르는 것이 핵심입니다.
 3. **필터** LLM이 글마다 ML 연구 관련성과 품질을 점수로 매깁니다.
-4. **랭킹** 점수 순으로 정렬해 상위 몇 개만 남깁니다. 이 순서가 그대로 메일의
-   카드 순서가 됩니다.
+4. **랭킹** 점수, 필터가 붙인 영향도, 게시일 순으로 정렬해 상위 몇 개만 남깁니다. 컷에
+   걸친 동점 글이 자리보다 많으면 한 번의 호출로 그 글들끼리 순서를 정합니다. 이 순서가
+   그대로 메일의 카드 순서가 됩니다.
 5. **요약** 남은 글마다 LLM을 한 번 더 불러, 한 문장 리드와 태그와 참고 링크를
-   갖춘 HTML 설명을 만듭니다.
+   갖춘 HTML 설명을 만듭니다. 완성된 요약은 점검 목록으로 한 번 더 검토하고, 길면
+   최대 두 번 줄입니다.
 6. **인사말** "Peccy"가 건네는 짧은 인트로를 생성합니다.
 7. **렌더** Jinja2로 반응형 HTML 메일을 조립하고, 크기가 클립 한계 안인지 확인합니다.
 8. **전달** Amazon SES로 발송하고 산출물을 S3에 보관합니다. 무언가 잘못됐을 때만
@@ -99,8 +101,9 @@ Tech Digest는 AI/ML 엔지니어링 블로그의 새 글을 매주 모아 골�
 AWS 다이어그램이 전체 그림을 보여줍니다. EventBridge 트리거, 스팟을 먼저 쓰는 Batch
 컴퓨트, 블로그 소스까지 나가기 위한 VPC/NAT 송신 경로, 그리고
 Bedrock·S3·SSM·SES·SNS 연동까지. 파이프라인 다이어그램은 여덟 단계가 어떻게
-이어지는지를 따라가며, 특히 **콘텐츠 게이트**(본문이 빈약한 글을 LLM 앞에서 거르는
-지점)와 **소스별 헬스 추적**을 강조합니다.
+이어지는지를 따라가며, 단계마다 쓰는 모델과 함께 **소스별 헬스 추적**, **동점 편집 순위**,
+**요약 검토·길이 맞춤**, **SNS 알림 조건**을 옆에 적었습니다. 원본은
+`docs/diagrams/*.drawio`이고 draw.io로 PNG를 다시 내보냅니다.
 
 ---
 
@@ -125,23 +128,24 @@ tech-digest/
 │   │   ├── post.py              # Post 모델, URL 스킴·날짜 규칙, 소스 매핑, 중복 키
 │   │   ├── content.py           # 가시 텍스트와 본문 HTML 판정
 │   │   ├── crawl.py             # 소스 헬스 (SourceHealth, CrawlReport)
-│   │   ├── summary.py           # 요약 새니타이저·후처리, 콘텐츠 게이트, 라인업 선정
+│   │   ├── summary.py           # 요약 새니타이저·후처리, 콘텐츠 게이트, 라인업 선정, 편집 순위 후보, 검토 판정
 │   │   ├── newsletter.py        # 뷰 모델, BuildConfiguration, UI 문구, 클립 한계
-│   │   ├── text.py              # 제목 Title Case와 인사말 길이 검사
+│   │   ├── text.py              # 제목 Title Case, 인사말 길이 검사, 로그용 이메일 가림
 │   │   ├── alarms.py            # 알람 형식, 이메일 주소 검증
 │   │   ├── eval_metrics.py      # 필터 점수 지표
 │   │   └── quality_metrics.py   # 출력 품질 루브릭
-│   ├── application/             # 포트에 대고 쓴 서비스
+│   ├── application/             # 포트만 보고 작성한 서비스
 │   │   ├── ports.py             # 서비스가 바깥에 기대하는 인터페이스 (Protocol)
 │   │   ├── pipeline.py          # 수집 → 필터·요약 → 빌드·보관
 │   │   ├── delivery.py          # 수신자 해석, 발송 루프, 전달 원장
 │   │   ├── alerts.py            # 운영 알림과 그 트리거
-│   │   ├── summarize.py         # LLM 필터 + LLM 요약 (Summarizer)
+│   │   ├── summarize.py         # LLM 필터, 라인업, 요약·검토·축약 (Summarizer)
+│   │   ├── editorial.py         # 컷에 걸친 동점 글의 편집 순위 (EditorialRanker)
 │   │   ├── greet.py             # LLM 인사말 생성기
 │   │   ├── title_case.py        # LLM 제목 Title Case 정리
 │   │   ├── llm_batching.py      # BatchProcessor, 재시도, 태그 파서
-│   │   └── prompts/prompts.py   # 필터링 / 요약 / 인사말 / 제목 프롬프트
-│   ├── adapters/                # 바깥 시스템과 말하는 코드
+│   │   └── prompts/prompts.py   # 필터링 / 편집 순위 / 요약·검토·축약 / 인사말 / 제목 프롬프트
+│   ├── adapters/                # 바깥 시스템을 호출하는 코드
 │   │   ├── http.py              # 요청 계층, SSRF 가드, 메일 이미지 확인
 │   │   ├── feeds.py             # 수집: RSS + 스크레이퍼 + 수집기
 │   │   ├── bedrock.py           # Bedrock 모델 레지스트리 + 모델 생성
@@ -168,7 +172,7 @@ tech-digest/
 ├── docs/                        # 설계 문서, 변경 이력(CHANGELOG.md), 다이어그램
 ├── pyproject.toml               # 도구 설정: ruff, mypy, pytest
 ├── .github/dependabot.yml       # 주간 GitHub Actions 업데이트 PR
-└── .github/workflows/           # ci.yml(lint, type-check, test, cdk synth), workflow-lint.yml(actionlint)
+└── .github/workflows/           # ci.yml(의존성 감사, lint, type-check, test, 필터 평가 드라이런, cdk synth), workflow-lint.yml(actionlint)
 ```
 
 **계층과 의존 방향.** 코드는 세 계층으로 나뉩니다. `domain`은 입출력이 없는 규칙이고,
@@ -258,8 +262,8 @@ tech-digest/
 - `thinking_effort`(기본 비움): 적응형 사고 모델과 GPT 모델의 사고 깊이
   (`low`·`medium`·`high`·`xhigh`·`max`). 비우면 모델 기본값입니다(§8).
 - `summarization_max_tokens`(선택): 요약 출력 토큰 상한. 비우면 모델 최대치입니다. 짧은 답만
-  받는 호출은 설정 없이 코드의 상한을 씁니다(필터 `Summarizer.FILTER_MAX_TOKENS` 8192, 인사말
-  `GREETING_MAX_TOKENS`와 제목 정리 `TITLE_CASE_MAX_TOKENS` 4096). 상한이 없으면 호출마다 모델
+  받는 호출은 설정 없이 코드의 상한을 씁니다(필터 `Summarizer.FILTER_MAX_TOKENS`와 편집 순위
+  `EDITORIAL_MAX_TOKENS` 8192, 인사말 `GREETING_MAX_TOKENS`와 제목 정리 `TITLE_CASE_MAX_TOKENS` 4096). 상한이 없으면 호출마다 모델
   최대 출력만큼을 분당 토큰 할당량에서 예약합니다.
 - `max_concurrency`(기본 10): Bedrock 요청의 동시성 한도.
 - `min_score`(기본 0.7, 0-1): 관련성 컷오프 점수.
@@ -317,13 +321,13 @@ tech-digest/
 - `EnvVars`. 앱이 읽는 환경변수 이름을 한곳에 모았습니다. 설정 suffix,
   LangChain 키와 트레이싱 설정, 로그 레벨과 `LOG_TO_FILE`(테스트가
   `false`로 두어 로컬 로그 파일을 더럽히지 않습니다), 비용 귀속용 `PROJECT_NAME`·`STAGE`,
-  SNS 토픽 ARN입니다.
+  SNS 토픽 ARN, 이미지 빌드 식별값 `BUILD_COMMIT`·`BUILD_CONFIG_SHA256`(§18)입니다.
 - `FilteringCriteria`. `ALL` 또는 `AMAZON`. 필터링 프롬프트를 고를 때 씁니다.
 - `Language`. `EN` 또는 `KO`. 요약과 인사말의 언어를 정합니다.
 - `LanguageModelId`. Bedrock 모델 ID 카탈로그입니다. Claude
-  (**Opus 5.5**, **Sonnet 5.5**, **Haiku 5.5**, **Fable 5.1**, Opus 5, Sonnet 5,
-  Opus 4.5/4.6/4.7/4.8, Sonnet 4.6, Haiku 4.5)와 OpenAI **GPT-6.1 Sol / Terra**,
-  **GPT-6 Sol / Luna / Astra**가 들어 있습니다.
+  (**Opus 5.5**, **Sonnet 5.5**, **Haiku 5.5**, **Fable 5.2 / 5.1**, Opus 5, Sonnet 5,
+  Opus 4.5/4.6/4.7/4.8, Sonnet 4.6, Haiku 4.5)와 OpenAI **GPT-6.3 Astra**, **GPT-6.2 Sol / Astra**,
+  **GPT-6.1 Sol / Terra**, **GPT-6 Sol / Luna / Astra**가 들어 있습니다.
   새 모델을 추가할 때는 여기와 `adapters/bedrock.py`의 `_LANGUAGE_MODEL_INFO` **양쪽에**
   함께 넣어야 합니다. **이 enum의 모든 멤버는 `_LANGUAGE_MODEL_INFO`에 항목이 있어야
   하고, 테스트가 그걸 검사합니다.** enum은 설정이 고를 수 있는 선택지이므로, 여기 있는
@@ -463,7 +467,8 @@ News Blog(`aws.amazon.com/blogs/aws/feed/`)에만 실리므로 prod는 그 피�
 ### `Post` 모델
 
 필드는 `title`, `link`, `published_date`, `content`, `images`, `source`, `summary`,
-`one_liner`, `tags`, `urls`, `score`입니다.
+`one_liner`, `tags`, `urls`, `score`, `impact`, `editorial_rank`이고, 저장하지 않는 실행 상태로
+`product`, `filter_reason`, `page_unreadable`이 있습니다.
 
 > **`summary`는 피드 티저로 채우지 않습니다.** 이 필드는 LLM 요약이 들어갈 자리이고,
 > 하류 코드는 "`summary`가 비어 있지 않다"를 요약이 성공했다는 신호로 씁니다
@@ -724,7 +729,7 @@ Converse로 직접 호출해 확인한 값입니다.
   보냅니다. effort를 비워 두면 모델 기본값을 쓰는데, Opus 5.5와 Haiku 5.5는
   `medium`, 나머지는 `high`입니다.
 
-Fable 5.1은 요청 형식과 상관없이 계정의 Bedrock 데이터 보존 모드가 `aws_review`가
+Fable 5.1과 5.2는 요청 형식과 상관없이 계정의 Bedrock 데이터 보존 모드가 `aws_review`가
 아니면 모든 호출을 `ValidationException`("data retention mode 'default' is not
 available for this model")으로 거부합니다. 프롬프트를 AWS 검토용으로 보존하는 데
 동의하는 계정 단위 결정이라 코드에서 다루지 않습니다.
@@ -735,8 +740,9 @@ Opus 5.5, Sonnet 5.5, Fable 5.1은 강제 도구 호출(`tool_choice`의 `any` �
 않습니다. langchain_aws는 도구를 강제하지 않으면 텍스트 답변을 조용히 `None`으로 파싱하므로,
 도구 호출을 도입할 때 이 제약을 함께 다뤄야 합니다.
 
-**OpenAI GPT 모델(`request_dialect="openai"`).** GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol,
-GPT-6 Luna, GPT-6 Astra를 Converse로 호출합니다. 직접 호출해 확인한 요청 계약은 Claude와 다릅니다.
+**OpenAI GPT 모델(`request_dialect="openai"`).** GPT-6.3 Astra, GPT-6.2 Sol·Astra, GPT-6.1
+Sol·Terra, GPT-6 Sol·Luna·Astra를 Bedrock Runtime의 Converse API로 호출합니다(OpenAI 호환
+엔드포인트가 아닙니다). 직접 호출해 확인한 요청 계약은 Claude와 다릅니다.
 
 - `temperature`, `stopSequences`, Converse `cachePoint`를 모두 거부합니다. `cachePoint`는
   `AccessDenied`로 거부되므로 `supports_prompt_caching=False`로 두고, 레거시 stop
@@ -746,7 +752,11 @@ GPT-6 Luna, GPT-6 Astra를 Converse로 호출합니다. 직접 호출해 확인�
   `thinking`이나 `output_config`를 보내면 안 됩니다. effort를 비워 두면 모델 기본값
   `medium`으로 추론합니다.
 - 끄는 값은 `reasoning.effort="none"`입니다. GPT-6.1 Terra, GPT-6 Sol, Luna는 받지만
-  GPT-6.1 Sol과 Astra는 거부하므로, 이 둘은 Opus 5.5처럼 끌 방법이 없는 모델로 다룹니다.
+  GPT-6.2·6.1 Sol과 Astra 모델은 거부하므로, 이들은 Opus 5.5처럼 끌 방법이 없는 모델로 다룹니다.
+- GPT 모델은 on-demand 모델 ID로 부를 수 없고 `us.`·`global.` 교차 리전 프로파일이나
+  애플리케이션 프로파일로만 부릅니다. 팩토리가 프로파일을 고르므로 설정에는 모델 ID를 그대로 씁니다.
+  GPT-6.3 Astra는 이 계정의 토큰 할당량이 0이라 호출할 수 없어, temperature·stopSequences 거부만
+  확인하고 나머지는 Astra 계열과 같다고 보고 등록했습니다.
 - 팩토리는 GPT 모델을 늘 `ChatBedrockConverse`로 만듭니다. InvokeModel 경로는 공급자별
   네이티브 본문을 써야 하는데, 이 팩토리는 OpenAI 본문을 만들지 않습니다.
 - IAM은 `foundation-model/openai.*`를 함께 허용합니다(§18).
@@ -775,8 +785,8 @@ GPT-6 Luna, GPT-6 Astra를 Converse로 호출합니다. 직접 호출해 확인�
 
 ### `TokenUsageLogger`
 모든 LLM 호출의 토큰 사용량을 **어느 단계가 호출했는지**와 함께 로그로 남깁니다.
-Cost Explorer는 모델 단위로만 청구하는데, 필터링·요약·출력 교정이 같은 모델을 공유하고
-인사말·제목 정리·교정이 또 같은 모델을 공유합니다. 특히 필터링(수집된 글마다 1회, 각각 전문을 실어
+Cost Explorer는 모델 단위로만 청구하는데, 필터링과 편집 순위가 한 모델을, 요약·검토·축약이 또
+한 모델을, 인사말·제목 정리·출력 교정이 세 번째 모델을 공유합니다. 특히 필터링(수집된 글마다 1회, 각각 전문을 실어
 보냄)은 요약(몇 건)과 비용 형태가 완전히 다르므로, 이 로그 없이 하는 최적화는 추측입니다.
 `get_model(stage=...)`로 붙이며, 콜백은 어떤 경우에도 생성을 실패시킬 수 없도록 모든 읽기를
 방어적으로 처리합니다.
@@ -823,8 +833,8 @@ Converse가 필요한 조건은 크로스 리전 프로파일, 사고 활성, GP
 
 ### `retry_with_backoff`
 미리 구성해 둔 tenacity 지수 백오프 재시도 데코레이터입니다(`MAX_RETRIES` 5회,
-`RETRY_MULTIPLIER` 30, `RETRY_MAX_WAIT` 120초). `Greeter`와 `BatchProcessor`의 순차
-폴백이 같은 상수 한 벌을 씁니다.
+`RETRY_MULTIPLIER` 30, `RETRY_MAX_WAIT` 120초). `Greeter`, `TitleCaser`,
+`EditorialRanker`와 `BatchProcessor`의 순차 폴백이 같은 상수 한 벌을 씁니다.
 
 **다시 해서 될 오류만 재시도합니다.** `is_retryable`이 원인 체인을 따라가며
 판단합니다. Bedrock의 스로틀링과 서버 오류(`ThrottlingException`,
@@ -896,7 +906,8 @@ system/human 템플릿과 선언된 입력·출력 변수를 담는 frozen 데�
 ### `FilteringPrompt`
 
 `for_criteria`로 고르는 두 변형(`ALL`, `AMAZON`)이 있습니다. 토픽 관련성을 검증하고
-**점수(`score`)와 사유(`reason`)만** 이름 붙은 태그로 내도록 지시합니다. 제목은 모델에게
+점수(`score`), 사유(`reason`), 주제 제품(`product`), 영향도(`impact`, 1-3)를 이름 붙은 태그로
+내도록 지시합니다. 제목은 모델에게
 받지 않고 피드의 제목을 그대로 씁니다. 필터의 일은 점수를 매기는 것이고, 모델이 다시 쓴
 제목은 원문과 어긋날 수 있습니다.
 
@@ -918,8 +929,7 @@ URL이 Amazon이나 AWS가 낸 글임을 보여주면 AWS 서비스 이름이 �
 기능을 소개하는 글 등)입니다. 출시 행사의 키노트 발표 글처럼 그 글에서 여러 출시를 처음 발표하는
 글은 포함 주제이고, 출시를 설명하면 0.90, 이름만 나열하면 0.85입니다. 앞서 다른 곳에 발표된 출시를
 모아 각 출시 글을 가리키는 라운드업(주간·월간 "무엇이 나왔나")은 0.15입니다. 둘을 가르는 기준은
-출시가 그 글에서 처음 발표되는지입니다. re:Invent 주간에는 ML 블로그가 글을 거의 내지 않고 발표가
-News Blog의 키노트 글로만 나왔는데, 예전 루브릭은 이를 "launch roundup"으로 보고 0.15를 줬습니다.
+출시가 그 글에서 처음 발표되는지입니다(경위는 CHANGELOG).
 prod의 포함 주제는 "새로 출시된 AWS AI 서비스·기능·모델의 발표"이고, 실습 예제로 새 기능을 소개하는
 글과 여러 출시를 한꺼번에 발표하는 글은 넣되 기존 기능만 쓰는 튜토리얼, 고객 사례, 이전 출시의
 라운드업은 뺀다고 문구에 적어 둡니다.
@@ -1022,8 +1032,8 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 🔮에는 원문이 밝힌 계획만 남기기, 설문·추천사의 수치는 누구의 것인지 밝힌 한 구절로만 남기기,
 측정 결과가 없는 📊 지우기, 이득과 그 대가를 함께 쓰기입니다.
 
-목록은 한 곳(`_FINAL_CHECK`)에 있고 두 번 쓰입니다. 요약 프롬프트의 자기 점검만으로는 2026-10-24에서
-12-12까지 8개 호 중 7개 호에 이런 문장이 남았습니다. 쓰는 호출이 스스로 점검하는 것보다 점검만
+목록은 한 곳(`_FINAL_CHECK`)에 있고 두 번 쓰입니다. 요약 프롬프트의 자기 점검만으로는 발행된 호
+대부분에 이런 문장이 남았습니다. 쓰는 호출이 스스로 점검하는 것보다 점검만
 하는 두 번째 호출이 낫기 때문에, `review_summaries`가 켜져 있으면 완성된 요약을 원문과 함께
 같은 요약 모델(thinking 없이, `summary-review` 단계)에 다시 보내 목록에 걸리는 곳만 고치게
 합니다(`SummaryReviewPrompt`, `Summarizer._review`). 검토는 요약기와 같은 정리된 HTML을 받고,
@@ -1034,8 +1044,7 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 섹션이고, 지운 📊의 가격표를 다른 섹션으로 옮기는 것도 허용합니다. 실패해도 초안을 그대로 씁니다.
 
 📊는 기술 자체를 측정한 결과(벤치마크, 지연, 처리량, 비용 비교)만 담습니다. 가격·쿼터·리전은
-결과가 아니므로 🔄·🛠️에 두고, 측정한 것이 없으면 섹션을 뺍니다. 22개 카드 중 5개에서 📊가
-가격표나 고객 인용으로 채워졌고, 그 인용에 측정 조건을 해명하는 문장이 따라붙었습니다. 표는 같은
+결과가 아니므로 🔄·🛠️에 두고, 측정한 것이 없으면 섹션을 뺍니다. 표는 같은
 지표를 여러 조건에서 비교할 때만 쓰고, 근사 표현("just under a week")과 날짜는 그대로 옮기며
 상대 날짜는 게시일 기준의 절대 날짜로 바꿉니다. KO 프롬프트는 리전 목록이 있으면 서울 리전
 포함 여부를 밝히게 합니다.
@@ -1051,14 +1060,13 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 6,000자, EN 2,000단어)의 1.1배를 넘으면 측정값, 목표(예산 구간의 가운데, KO 5,000자)와 지울
 분량을 넣어 같은 요약 모델에 줄여 달라고 합니다(`SummaryLengthPrompt`, `Summarizer._fit_length`).
 줄인 결과가 여전히 넘으면 한 번 더 줄입니다(`MAX_SHORTENING_ROUNDS` 2). thinking 없이 상한만
-알려 줬을 때는 한 번에 초과분의 4분의 1 정도만 줄었기 때문입니다(2026-12-12: 7,565→7,329자).
+알려 줬을 때는 한 번에 초과분의 4분의 1 정도만 줄었기 때문입니다.
 측정값·파라미터·코드·표와 섹션 구성은 지우지 말라고 지시하고, 결과는 같은 정리 과정을 다시 거친
 뒤 더 짧고 쓸 수 있을 때만 받습니다. 줄이기가 실패하거나 더 나쁘면 그때까지의 요약을 쓰고, 끝내
 상한을 넘으면 경고를 남깁니다. 긴 요약은 흠이지만 잃은 요약은 손실이기 때문입니다.
 
 📊 외의 섹션은 성과를 말로 서술하되 "아래 📊에 정리했습니다"처럼 다른 섹션을 가리키지 않게
-합니다. 섹션은 정해진 다섯 개만 쓰고 새로 만들지 않습니다(📊를 뺀 카드가 가격을 담으려고 "비용과
-제공 형태" 섹션을 만든 적이 있습니다). 소제목(h4-h6)은 금지하되 단락 첫머리의 굵은 표지는 허용하고,
+합니다. 섹션은 정해진 다섯 개만 쓰고 새로 만들지 않습니다. 소제목(h4-h6)은 금지하되 단락 첫머리의 굵은 표지는 허용하고,
 인라인 코드는 `<code>`로, 수식은 LaTeX가 아니라 일반 텍스트나 유니코드로 쓰게 합니다.
 
 예산과 `max_posts`는 한 쌍으로 봐야 합니다. 3편이면 6,000자로도 클립 한계 안이지만 5편이면
@@ -1080,8 +1088,7 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 
 - 글들을 공통 주제로 묶지 않고, 두세 편을 각각 요약 첫 단락의 구체적인 사실로 한 구절씩
   소개하게 합니다. "맞는 주제가 있으면 짚으라"고 했을 때도, "모든 글에 맞을 때만 짚으라"고 했을
-  때도 모델은 매번 맞는 주제가 있다고 답했습니다(2026-11-07 이후 6개 호 중 4개 호에서 맞지 않는
-  글까지 묶음). 마지막 문장도 내용을 담게 하고 "차례대로 읽어 봐" 같은 권유로 끝내지 않게 합니다.
+  때도 모델은 매번 맞는 주제가 있다고 답했고, 맞지 않는 글까지 묶었습니다. 마지막 문장도 내용을 담게 하고 "차례대로 읽어 봐" 같은 권유로 끝내지 않게 합니다.
 - 카드마다 한 문장 리드가 이미 실리므로 그 문장을 옮기거나 풀어 쓰지 않고, 거기 나온 수치도
   다시 쓰지 않게 합니다.
 - 이번 주 글과 직접 연결되는 관찰을 하나 넣게 하고, "예전엔 X였는데 이제 Y" 같은 과거-현재
@@ -1113,8 +1120,9 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 
 1. 콘텐츠 게이트로 빈약한 글을 걸러냅니다(§11).
 2. 관련성 필터로 점수를 매깁니다. 설정으로 끌 수 있습니다.
-3. `_select_for_digest`로 이번 호의 라인업을 정합니다.
-4. 남은 글만 요약합니다.
+3. `_select_for_digest`로 이번 호의 라인업을 정하고, 컷에 동점이 걸리면 `_rank_ties`가 편집
+   순위로 다시 고릅니다.
+4. 남은 글만 요약하고(검토 → 길이 맞춤), 요약이 실패한 자리는 다음 순위 글로 채웁니다.
 
 캡을 요약 **직전**에 적용하는 게 중요합니다. 요약이 LLM 단계 중 가장 비싸기 때문에,
 어차피 버려질 글을 요약하면 그만큼 그냥 돈을 태우는 셈입니다.
@@ -1127,22 +1135,22 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 정렬 키는 `relevance_key`(`app/domain/post.py`)입니다. 점수 내림차순, 같으면 필터가 붙인
 영향도(`<impact>`, 1에서 3) 내림차순, 그다음 편집 순위(`editorial_rank`), 그래도 같으면 게시일
 최신순입니다. 앵커 점수가 거칠어서
-동점이 잦습니다(2026-11-07·11-14 두 주의 후보를 다시 채점했을 때 통과 22편 중 11편이 0.95). 영향도는 이 다이제스트의 독자 중 얼마나
+동점이 잦습니다. 영향도는 이 다이제스트의 독자 중 얼마나
 많은 사람이 이번 주에 알고 싶어 할 소식인지를 묻는 값이라, 새 모델 출시와 과금 방식 변경처럼
 같은 앵커에 묶인 글을 가릅니다. 점수 앵커는 건드리지 않으므로 컷오프(`min_score`)는 바뀌지
 않습니다. 영향도가 없거나 읽을 수 없는 값이면 0으로 두어 동점 중 맨 뒤로 갈 뿐 글을 떨어뜨리지
 않습니다. 마지막 게시일 키가 같은 입력에 같은 순서를 보장합니다.
 
 **편집 순위(`editorial_ranking`).** 필터 호출은 글을 하나씩 따로 보므로 글끼리 비교하지 못하고,
-영향도는 대부분 2로 나옵니다. 그래서 prod 9개 주(2026년 10월부터 12월까지) 중 5개 주에서 0.95 동점 글이
-자리보다 많았고, 남은 자리는 사실상 게시 시각이 정했습니다. `editorial_candidates`가 먼저 편집
+영향도는 대부분 2로 나옵니다. 그래서 0.95 동점 글이 자리보다
+많은 주가 잦았고, 남은 자리는 사실상 게시 시각이 정했습니다. `editorial_candidates`가 먼저 편집
 순위 없이 라인업을 고른 뒤, 가장 낮은 픽과 점수·영향도가 같은 글 중 일부가 빠졌을 때만 그 묶음과
 그 묶음이 차지한 자리 수를 돌려줍니다. 순위가 바꿀 수 있는 것은 그 묶음뿐이기 때문입니다(소스·제품
 캡이 컷을 아래로 밀었으면 그 아래 묶음이 대상입니다). `EditorialRanker`가 필터 모델에
 제목·제품·영향도·필터 사유를 한 번에 보내 쉼표로 구분한 id 목록을 받고(`parse_ranking`, 목록이 아닌
 답은 실패로 봅니다), 라인업을 다시 고릅니다. 순위는
-점수와 영향도를 뒤집지 못하고 같은 점수·영향도 안에서만 가릅니다. 순위를 영향도보다 앞에 두자
-11-15 주에 영향도 3인 모델 출시 글이 영향도 2인 글 뒤로 밀렸기 때문입니다. 호출이 실패하거나
+점수와 영향도를 뒤집지 못하고 같은 점수·영향도 안에서만 가릅니다. 영향도가 큰 소식이 동점 순위에
+밀리지 않게 하기 위해서입니다. 호출이 실패하거나
 쓸 수 있는 id가 없으면 순위는 모두 0으로 남아 지금의 정렬로 돌아갑니다. 주 1회 이하의 호출이라
 비용은 무시할 만합니다.
 
@@ -1155,8 +1163,7 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 
 `max_per_product`는 같은 캡을 제품 단위로 겁니다. 단일 벤더 다이제스트에서는 소스가 전부 같아
 소스 캡이 아무 일도 하지 않는데, 앵커가 거칠어 출시 글 여러 편이 0.95로 동점이 되면 게시일
-순서만으로 줄이 정해지고 바쁜 제품 하나가 자리를 다 차지할 수 있습니다(2026-11-14: 통과 13편 중
-7편이 0.95, 실린 3편 중 2편이 AgentCore). 제품 이름은 의미 판단이라 필터 모델이 붙이고, 선택은
+순서만으로 줄이 정해지고 바쁜 제품 하나가 자리를 다 차지할 수 있습니다. 제품 이름은 의미 판단이라 필터 모델이 붙이고, 선택은
 결정론적 코드가 합니다. 제품을 답하지 않은 글은 이 캡에 걸리지 않습니다.
 
 **요약이 실패한 자리는 다음 순위 글로 채웁니다(`_summarize_lineup`).** 요약이 실패한 글을
@@ -1272,8 +1279,8 @@ SSRF 검사를 거칩니다. 남은 src는 `encode_image_srcs`가 URL에 그대�
 그보다 좁은 이미지에는 자기 너비와 `max-width:100%;height:auto`를 다시 줍니다. 그래서 작은 그림이
 712px로 늘어나지 않습니다.
 
-**평문으로 읽는 태그.** 필터 응답의 `score`, `reason`과 요약의 `tags`는 평문으로
-읽습니다(`text_tags`). 태그 안의 HTML을 직렬화해 돌려주면 "Q&A"가 "Q&amp;A"로 오고,
+**평문으로 읽는 태그.** 필터 응답의 네 태그(`score`·`reason`·`product`·`impact`)와 요약의
+`tags`는 평문으로 읽습니다(`text_tags`). 태그 안의 HTML을 직렬화해 돌려주면 "Q&A"가 "Q&amp;A"로 오고,
 템플릿의 자동 이스케이프를 거쳐 독자에게 엔티티가 보입니다. `one_liner`는 빠져 있습니다.
 `_clean_one_liner`가 이미 한 번 디코딩하므로, 평문으로 읽으면 두 번 디코딩되어
 "List&lt;String&gt;"이 "List"로 줄어듭니다.
@@ -1302,7 +1309,8 @@ Haiku 5.5, `scripts/put_inference_profiles.py`도 이 기본값을 읽어 같은
 
 ### 체인 구성
 
-`__init__`에서 LangChain 체인 두 개를 만듭니다. 필터는 `prompt | llm |
+`__init__`에서 필터 체인, 요약 체인, 축약 체인(`SummaryLengthPrompt`)을 만들고, 설정에 따라
+검토 체인(`SummaryReviewPrompt`)과 `EditorialRanker`를 더합니다. 아래는 앞의 두 체인입니다. 필터는 `prompt | llm |
 HTMLTagOutputParser`이고, 요약기는 `prompt | llm |
 OutputFixingParser(HTMLTagOutputParser)`입니다. 요약기 쪽에 붙은 복구 모델은 저렴한
 Haiku이고, 형식이 깨진 출력을 복구하는 역할만 합니다. 프롬프트 캐싱은 모델이 지원하고
@@ -1520,7 +1528,7 @@ URL 두 가지인데, 둘 다 업스트림 `SummaryOutput`에서 이미 새니�
 켜져 있으면 이미지까지 만듭니다. 동작은 `BuildConfiguration`이 결정합니다.
 
 `_load_articles`의 정렬 키는 `_select_for_digest`(§10)가 선정에 쓰는 `relevance_key`와
-같습니다. 그래서 영향도도 글 JSON에 함께 저장합니다. 선정과 제시가 같은 기준을 써야 필터링이 만든 랭킹이 카드 순서로
+같습니다. 그래서 영향도와 편집 순위(`editorial_rank`)도 글 JSON에 함께 저장합니다. 선정과 제시가 같은 기준을 써야 필터링이 만든 랭킹이 카드 순서로
 이어집니다. 게시일로만 정렬하면 주간 윈도우에서는 대부분 동점이 되고, 동점이 파일명 순으로
 떨어져 최고 점수 글이 약한 글 아래에 묻힙니다.
 
@@ -1607,7 +1615,7 @@ Chrome이나 Chromium 바이너리가 없으면 `chrome_available()`이 이를 �
 
 ## 15. AWS 헬퍼 (`app/adapters/aws.py`)
 
-boto3 위에 얹은, 얇고 로깅이 잘 된 래퍼들입니다. 실패해도 실행을 이어 가야 하는
+boto3를 얇게 감싸고 호출마다 로그를 남기는 래퍼입니다. 실패해도 실행을 이어 가야 하는
 지점에서는 예외를 호출자에게 던지지 않고, 명확한 성공/실패 신호를 돌려줍니다.
 - `check_and_download_from_s3`, `upload_to_s3`: S3 객체 I/O.
 - `get_ssm_param_value`: SSM 조회.
@@ -1657,7 +1665,7 @@ boto3 위에 얹은, 얇고 로깅이 잘 된 래퍼들입니다. 실패해도 �
 2. `_setup_aws_env`가 AWS에서는 LangChain API 키를 SSM에서 채워 넣습니다.
 3. `pipeline.fetch_and_filter_posts`. 글을 수집한 뒤, 설정 섹션을
    `SummarizerSettings`로 옮겨 담아(§10) `Summarizer.process_posts`에 위임합니다
-   (게이트 → 필터 → 라인업 선정 → 요약). 글 목록, 날짜 suffix,
+   (게이트 → 필터 → 라인업 선정·동점 편집 순위 → 요약·검토·축약). 글 목록, 날짜 suffix,
    제외 목록, 그리고 `CrawlReport`를 돌려줍니다.
 4. `pipeline.log_run_summary`가 실행 퍼널을 JSON 한 줄(`RUN_SUMMARY {...}`)로 남깁니다.
    소스 ok/empty/failed 수, 글 페이지를 못 읽은 소스 수, 윈도우 시작까지 닿지 않은 피드 수
@@ -1998,12 +2006,10 @@ fixture(`no_network`)가 실제 연결과 호스트 이름 조회를 막아, 테
 취약점이 있으면 실패합니다. 이 작업은 신뢰할 수 없는 HTML·피드·이미지를 파싱하므로, 락을 고정한 채
 취약점이 공개되는 경우를 잡으려고 주간 일정이 있습니다. 별도 잡이라 새 권고가 나와도 열린 PR의
 린트·테스트는 그대로 돕니다. 고친 릴리스가 아직 없는 orjson 권고만 id로 제외하고, 고친 버전이 나오면
-제외를 지웁니다. 2026-12-17 감사에서 6개 패키지(pillow, urllib3, soupsieve, certifi, dnspython,
-orjson)에 알려진 취약점 57건이 있었고 그 6개 핀만 올렸습니다.
+제외를 지웁니다.
 
 다음 잡은 의존성 설치, `ruff check`, `ruff format --check`, mypy, 커버리지를 포함한 pytest, 그리고
 필터 평가 하네스 드라이런을 실행합니다.
-
 
 - mypy는 차단형이고 `mypy app scripts`로 진입점인 `main.py`와 `run_batch.py`를 포함한 패키지
   전체와 CDK 스택·평가 도구 스크립트를 검사합니다.
@@ -2036,8 +2042,9 @@ Node가 없는 환경에서는 건너뜁니다.
 검사합니다. actionlint 바이너리는 체크섬을 확인한 뒤 실행합니다. 모든 Actions는 태그가 아니라
 커밋 SHA로 고정해, 태그를 옮기는 공급망 공격이 CI에 들어오지 못하게 합니다. 고정한 SHA는
 Dependabot(`.github/dependabot.yml`)이 매주 월요일 github-actions 업데이트 PR로 올립니다. Python
-의존성은 Dependabot 대상이 아니고 `app/requirements.lock`을 직접 갱신합니다(§19). `main`은 두
-CI 잡을 필수 검사로 둔 브랜치 보호가 걸려 있어 PR로만 바뀝니다.
+의존성은 Dependabot 대상이 아니고 `app/requirements.lock`을 직접 갱신합니다(§19). `main`은
+"Lint, type-check & test"와 "CDK synth (validate infra)"를 필수 검사로 둔 브랜치 보호가 걸려 있어
+PR로만 바뀝니다.
 
 ---
 
@@ -2152,7 +2159,7 @@ CI 잡을 필수 검사로 둔 브랜치 보호가 걸려 있어 PR로만 바뀝
 - **이미지 변환 경로는 배포된 두 스테이지에서 모두 꺼져 있습니다.** `convert_to_images`가
   dev·prod 모두 `False`인데, Batch 이미지는 이 경로를 위해 `google-chrome-stable`과
   `xvfb`, 폰트를 설치하고 런타임 요구도 2 vCPU / 2 GiB로 올려 둡니다. 켜면 바로 쓸 수 있는 기능이니 죽은 코드는 아니지만,
-  **한 번도 켜지 않은 기능의 값을 매주 지불하고 있는 것**은 사실입니다. 계속 쓰지 않을
+  **한 번도 켜지 않은 기능의 비용을 매주 치르고 있습니다.** 계속 쓰지 않을
   거라면 `HtmlToImageConverter`와 selenium·pillow·webdriver-manager, Chrome 설치
   레이어를 함께 빼는 것이 이미지 크기와 Batch 단가 양쪽에 가장 큰 절감입니다. 기능을
   지우는 판단이라 정리 작업으로 처리하지 않고 남겨 둡니다.

@@ -183,11 +183,13 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
     # calls are not streamed. Effort defaults to "medium" on Opus 5.5 and Haiku
     # 5.5 ("high" on the others) when thinking_effort is left unset.
     #
-    # Fable 5.1 additionally refuses EVERY request with a ValidationException
+    # Fable 5.1 and 5.2 additionally refuse EVERY request with a ValidationException
     # ("data retention mode 'default' is not available for this model") until
     # the account's Bedrock data retention mode is set to aws_review. That is an
     # account-level data-handling decision, not something a request can carry,
-    # so the registry entry exists but the model is unusable by default.
+    # so the registry entries exist but the models are unusable by default. For
+    # the same reason Fable 5.2's contract could not be probed (2026-12-17); it is
+    # registered with Fable 5.1's.
     LanguageModelId.CLAUDE_V5_5_HAIKU: LanguageModelInfo(
         context_window_size=1000000,
         max_output_tokens=64000,
@@ -226,6 +228,15 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
         uses_adaptive_thinking=True,
         thinks_when_omitted=True,
     ),
+    LanguageModelId.CLAUDE_V5_2_FABLE: LanguageModelInfo(
+        context_window_size=1000000,
+        max_output_tokens=64000,
+        supports_prompt_caching=True,
+        supports_thinking=True,
+        supports_sampling_params=False,
+        uses_adaptive_thinking=True,
+        thinks_when_omitted=True,
+    ),
     # OpenAI GPT-6 generation, through Converse. Measured against Bedrock on
     # 2026-10-10 (us-west-2): every one rejects temperature, stopSequences and a
     # Converse cachePoint (the last with AccessDenied, so prompt caching must stay
@@ -234,6 +245,38 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
     # on GPT-6 Sol and Luna but is rejected by GPT-6.1 Sol and Astra, which always
     # reason. Each model reasons at "medium" by default. Output is capped at 64K
     # like every other entry, because these calls are not streamed.
+    # GPT-6.2 Sol and 6.2 Astra: GPT-6.1 Sol's request contract, probed 2026-12-17
+    # (us-west-2): temperature, stopSequences and reasoning.effort "none" are
+    # rejected; "max" is accepted. GPT-6.3 Astra has a zero token quota in the
+    # probing account, so only the temperature and stopSequences rejections were
+    # seen; the rest is assumed from the Astra line.
+    LanguageModelId.GPT_6_3_ASTRA: LanguageModelInfo(
+        context_window_size=1000000,
+        max_output_tokens=64000,
+        supports_thinking=True,
+        supports_sampling_params=False,
+        thinks_when_omitted=True,
+        request_dialect="openai",
+        supports_stop_sequences=False,
+    ),
+    LanguageModelId.GPT_6_2_ASTRA: LanguageModelInfo(
+        context_window_size=1000000,
+        max_output_tokens=64000,
+        supports_thinking=True,
+        supports_sampling_params=False,
+        thinks_when_omitted=True,
+        request_dialect="openai",
+        supports_stop_sequences=False,
+    ),
+    LanguageModelId.GPT_6_2_SOL: LanguageModelInfo(
+        context_window_size=1000000,
+        max_output_tokens=64000,
+        supports_thinking=True,
+        supports_sampling_params=False,
+        thinks_when_omitted=True,
+        request_dialect="openai",
+        supports_stop_sequences=False,
+    ),
     LanguageModelId.GPT_6_1_SOL: LanguageModelInfo(
         context_window_size=1000000,
         max_output_tokens=64000,
