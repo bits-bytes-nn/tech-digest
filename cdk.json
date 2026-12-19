@@ -1,5 +1,5 @@
 {
-  "app": "python3 scripts/deploy_infra.py",
+  "app": "uv run --frozen --extra infra python scripts/deploy_infra.py",
   "watch": {
     "include": [
       "**"

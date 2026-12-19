@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "tech-digest"
 version = "0.2.0"
@@ -6,9 +10,10 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 
-# Runtime dependencies are pinned in app/requirements.txt (container) and
-# requirements.txt (infra + dev). This table mirrors them for tooling that
-# reads PEP 621 metadata.
+# The ONE place dependency ranges are declared. uv.lock pins what they resolve
+# to (transitive ones included); the image installs app/requirements.lock, which
+# is `uv export` of that lock (see the Makefile `lock` target) and CI checks it
+# is current.
 dependencies = [
     "beautifulsoup4>=4.12.2",
     "boto3>=1.35.81",
@@ -16,7 +21,7 @@ dependencies = [
     "jinja2>=3.1.3",
     # NOTE: the `langchain` meta-package is deliberately absent. Nothing imports
     # it (only langchain-core, langchain-aws and langchain-classic are used), and
-    # it drags in the whole langgraph tree — dead weight in both images, which
+    # it drags in the whole langgraph tree — dead weight in the image, which
     # every cold start and every deploy pays for.
     "langchain-aws>=1.2.2",
     "langchain-classic>=1.0.1",
@@ -33,26 +38,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The three gate tools are pinned EXACTLY, unlike the runtime ranges above.
-#
-# They were floors (`ruff>=0.6.0`, `mypy>=1.10.0`, `pytest>=7.4.0`), so CI resolved
-# whatever was newest while a developer's environment kept whatever it had
-# installed. Measured on 2026-08-19 that was ruff 0.15.15 vs 0.16.3, pytest 7.4.0
-# vs 9.1.1, and mypy 1.15.0 vs 2.3.1 — a MAJOR version apart. The gate guarding
-# the repository was not the gate anyone ran locally: a clean local run said very
-# little, and CI could fail on a tool release with no code change (it did — 0.16
-# formats Python inside Markdown fences, which 0.15 ignores).
-#
-# This is the same reproducibility hole `app/requirements.lock` closed for runtime
-# dependencies, and it matters more here because these tools decide what merges.
-# To move one, bump it here and run the gate locally in the same commit.
+# The CDK app (scripts/deploy_infra.py). Not in the image.
+infra = [
+    "aws-cdk-lib==2.173.0",
+]
+# The gate tools are pinned exactly: CI and a local run must be the same gate
+# (on 2026-08-19 floors had let CI and a laptop drift a major version apart).
+# To move one, bump it here, relock, and run `make check` in the same commit.
 dev = [
+    "tech-digest[infra]",
     "pytest==9.1.1",
     "pytest-cov==7.1.0",
     "ruff==0.16.3",
     "mypy==2.3.1",
+    "import-linter==2.18",
+    "pre-commit==4.7.0",
     "boto3-stubs[bedrock-runtime,s3,ses,sns,ssm,batch,sts]>=1.35.0",
-    # Stubs so `mypy .` (which now also checks main.py / run_batch.py) is clean.
     "types-PyYAML>=6.0",
 ]
 
@@ -78,6 +79,17 @@ addopts = [
 filterwarnings = [
     "ignore::DeprecationWarning:botocore.*",
 ]
+
+# --------------------------------------------------------------------------- #
+# coverage — the gate is here, so a local `pytest --cov` and CI fail alike
+# --------------------------------------------------------------------------- #
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+# A ratchet, not a target: keep it within a point or two of the measured value
+# so removing tests from a covered path fails the gate.
+fail_under = 94
 
 # --------------------------------------------------------------------------- #
 # ruff
@@ -158,3 +170,76 @@ disable_error_code = ["call-overload"]
 [[tool.mypy.overrides]]
 module = ["app.application.prompts.prompts"]
 disable_error_code = ["misc"]
+
+
+# --------------------------------------------------------------------------- #
+# import-linter — the ports-and-adapters dependency rule (`lint-imports`)
+# --------------------------------------------------------------------------- #
+# app/domain holds rules with no I/O, app/application the services written
+# against application/ports.py, app/adapters the code that talks to the outside.
+# Dependencies point inward; app/main.py and app/run_batch.py wire all three.
+[tool.importlinter]
+root_packages = ["app"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Dependencies point inward: entry points, adapters, application, domain"
+type = "layers"
+layers = [
+    "app.main | app.run_batch",
+    "app.adapters",
+    "app.application",
+    "app.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Adapters satisfy the ports structurally and do not import the services"
+type = "forbidden"
+source_modules = ["app.adapters"]
+forbidden_modules = ["app.application"]
+
+[[tool.importlinter.contracts]]
+name = "The domain and the shared modules know no config, framework or outside system"
+type = "forbidden"
+source_modules = ["app.domain", "app.logger", "app.paths"]
+forbidden_modules = [
+    "app.application",
+    "app.adapters",
+    "app.configs",
+    "app.main",
+    "app.run_batch",
+    "boto3",
+    "botocore",
+    "requests",
+    "feedparser",
+    "selenium",
+    "webdriver_manager",
+    "jinja2",
+    "langchain_core",
+    "langchain_aws",
+    "langchain_classic",
+    "tenacity",
+    "tqdm",
+]
+
+[[tool.importlinter.contracts]]
+name = "The application reaches no outside system directly"
+type = "forbidden"
+source_modules = ["app.application"]
+forbidden_modules = [
+    "boto3",
+    "botocore",
+    "requests",
+    "feedparser",
+    "selenium",
+    "jinja2",
+    "langchain_aws",
+]
+# The retry policy lives in one place, the services' retry decorator, and
+# deciding whether a failed model call can succeed on retry means reading the
+# SDK's own error types (langchain_aws re-raises botocore's unchanged). Only
+# botocore.exceptions is imported; the application makes no AWS call.
+ignored_imports = ["app.application.llm_batching -> botocore"]
+
+[tool.uv]
+required-version = ">=0.13"

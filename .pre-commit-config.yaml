@@ -1,0 +1,52 @@
+# The fast, deterministic part of the CI gate, before the push instead of after.
+# Install once with `make install`. CI stays the source of truth; mypy and the
+# test suite are not hooks (they need the full environment and take long enough
+# that people would start passing --no-verify).
+repos:
+  # Through `uv run`, i.e. the versions uv.lock pins: the same binaries as CI.
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check (uv.lock version)
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format (uv.lock version)
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: lint-imports
+        name: import contracts (lint-imports)
+        entry: uv run lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false
+        require_serial: true
+      - id: lock-current
+        name: uv.lock and app/requirements.lock are current
+        entry: make lock-check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock|app/requirements\.lock)$
+        pass_filenames: false
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+        exclude: ^cdk\.out/
+      - id: check-json
+        exclude: ^cdk\.out/
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: detect-private-key
+
+  # The real stage configs and the recipient lists are gitignored and hold real
+  # addresses and ARNs; a mis-added file is a leak.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
