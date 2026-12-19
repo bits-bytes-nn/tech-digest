@@ -9,6 +9,7 @@ resources:
   vpc_id: # vpc id (if you want to use a specific vpc)
   subnet_ids: # list of subnet ids (if you want to use a specific subnet)
   cron_expression: "cron(0 1 ? * 6 *)"
+  monthly_budget_usd: # budget + anomaly alert on the Project tag; set in ONE stage
   langchain_tracing: false # LangSmith tracing in AWS (key from SSM)
 
 scraping:

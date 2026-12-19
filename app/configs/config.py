@@ -65,6 +65,9 @@ class Resources(BaseModelWithDefaults):
     vpc_id: str | None = Field(default=None)
     subnet_ids: list[str] | None = Field(default=None)
     cron_expression: str | None = Field(default=None)
+    # A monthly cost budget and anomaly monitor on the Project tag, mailed to
+    # the sender. The tag spans both stages, so set it in one stage only.
+    monthly_budget_usd: float | None = Field(default=None, gt=0)
     # LangSmith tracing for the deployed job (LANGCHAIN_TRACING_V2). Set per
     # stage here, never from the deploying shell; the API key stays in SSM.
     langchain_tracing: bool = Field(default=False)

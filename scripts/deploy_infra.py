@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -14,6 +15,12 @@ from aws_cdk import (
 )
 from aws_cdk import (
     aws_batch as batch,
+)
+from aws_cdk import (
+    aws_budgets as budgets,
+)
+from aws_cdk import (
+    aws_ce as ce,
 )
 from aws_cdk import (
     aws_cloudwatch as cloudwatch,
@@ -99,6 +106,8 @@ class NewsletterStack(Stack):
     # unset (the default) a log group never expires, so a weekly job pays storage
     # on logs nobody will read again — and the growth is invisible.
     LOG_RETENTION = logs.RetentionDays.THREE_MONTHS
+    # Counted from the job's RUN_SUMMARY log line; see _create_missing_run_alarm.
+    RUNS_METRIC = "RunsCompleted"
 
     def __init__(
         self,
@@ -112,6 +121,7 @@ class NewsletterStack(Stack):
         vpc_id: str | None = None,
         subnet_ids: list[str] | None = None,
         cron_expression: str | None = None,
+        monthly_budget_usd: float | None = None,
         email_addresses: list[str] | None = None,
         environment_vars: dict[str, str] | None = None,
         parameters: dict[str, str] | None = None,
@@ -155,10 +165,21 @@ class NewsletterStack(Stack):
             **(environment_vars or {}),
         )
 
+        self.job_log_group = logs.LogGroup(
+            self,
+            "NewsletterJobLogGroup",
+            log_group_name=f"/aws/batch/{self._get_resource_name('newsletter')}",
+            retention=self.LOG_RETENTION,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
         job_queue_name, job_definition_name = self._setup_batch_resources(
             common_env_vars, cron_expression, parameters
         )
         self._store_ssm_parameters(job_queue_name, job_definition_name)
+        if cron_expression:
+            self._create_missing_run_alarm()
+        if monthly_budget_usd and self._sender:
+            self._create_spend_guards(monthly_budget_usd, self._sender)
 
     @property
     def availability_zones(self) -> list[str]:
@@ -405,6 +426,19 @@ class NewsletterStack(Stack):
             "NewsletterTopic",
             topic_name=self._get_resource_name("newsletter"),
             display_name="Tech Digest Notifications",
+            # Deny any publish or subscribe that is not over TLS.
+            enforce_ssl=True,
+        )
+        # The topic policy CDK writes for the EventBridge targets replaces the
+        # default one, so the alarms' publisher is granted explicitly, from this
+        # account only.
+        topic.add_to_resource_policy(
+            iam.PolicyStatement(
+                actions=["sns:Publish"],
+                principals=[iam.ServicePrincipal("cloudwatch.amazonaws.com")],
+                resources=[topic.topic_arn],
+                conditions={"StringEquals": {"aws:SourceAccount": self.account}},
+            )
         )
         if email_addresses:
             for email in email_addresses:
@@ -505,6 +539,132 @@ class NewsletterStack(Stack):
             ),
         )
         rule.add_target(SnsTopic(self.topic))
+        # A failure notice EventBridge could not deliver is the one failure
+        # nothing else would report.
+        undelivered = cloudwatch.Alarm(
+            self,
+            "BatchJobFailedRuleDeliveryAlarm",
+            alarm_name=self._get_resource_name("batch-job-failed-undelivered"),
+            alarm_description=(
+                "EventBridge could not deliver a FAILED Batch job notice to SNS."
+            ),
+            metric=cloudwatch.Metric(
+                namespace="AWS/Events",
+                metric_name="FailedInvocations",
+                dimensions_map={"RuleName": rule.rule_name},
+                period=Duration.minutes(5),
+                statistic="Sum",
+            ),
+            threshold=0,
+            evaluation_periods=1,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        undelivered.add_alarm_action(cloudwatch_actions.SnsAction(self.topic))
+
+    def _create_missing_run_alarm(self) -> None:
+        """Alarm when no run finished in the last 7 days.
+
+        Every run that gets as far as its summary logs one ``RUN_SUMMARY`` line,
+        counted by a metric filter. The window is 7 days (the CloudWatch limit
+        and the schedule's interval) with missing data BREACHING, so a schedule
+        that was disabled, a trigger that never fired or a job that never
+        started alarms within the hour after the run was due. The FAILED rule
+        and the schedule DLQ catch the failures this does not.
+        """
+        namespace = f"{self.project_name}-{self.stage}"
+        self.job_log_group.add_metric_filter(
+            "RunSummaryMetricFilter",
+            filter_pattern=logs.FilterPattern.literal('"RUN_SUMMARY"'),
+            metric_namespace=namespace,
+            metric_name=self.RUNS_METRIC,
+            metric_value="1",
+        )
+        alarm = cloudwatch.Alarm(
+            self,
+            "MissingRunAlarm",
+            alarm_name=self._get_resource_name("missing-run"),
+            alarm_description=(
+                "No newsletter run finished in the last 7 days: the schedule, "
+                "the trigger or the job did not run."
+            ),
+            metric=cloudwatch.Metric(
+                namespace=namespace,
+                metric_name=self.RUNS_METRIC,
+                period=Duration.days(7),
+                statistic="Sum",
+            ),
+            threshold=1,
+            evaluation_periods=1,
+            comparison_operator=cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.BREACHING,
+        )
+        alarm.add_alarm_action(cloudwatch_actions.SnsAction(self.topic))
+
+    def _create_spend_guards(self, monthly_usd: float, email: str) -> None:
+        """A monthly budget and an anomaly monitor on everything tagged
+        Project=<project_name>, both stages included (the shared NAT gateway is
+        the dev stack's); the account-wide budgets cannot tell this project's
+        spend from the rest. Configure it in ONE stage, or the spend is watched
+        twice."""
+        subscriber = budgets.CfnBudget.SubscriberProperty(
+            subscription_type="EMAIL", address=email
+        )
+        budgets.CfnBudget(
+            self,
+            "SpendBudget",
+            budget=budgets.CfnBudget.BudgetDataProperty(
+                budget_name=f"{self.project_name}-monthly",
+                budget_type="COST",
+                time_unit="MONTHLY",
+                budget_limit=budgets.CfnBudget.SpendProperty(
+                    amount=monthly_usd, unit="USD"
+                ),
+                cost_filters={"TagKeyValue": [f"user:Project${self.project_name}"]},
+            ),
+            notifications_with_subscribers=[
+                budgets.CfnBudget.NotificationWithSubscribersProperty(
+                    notification=budgets.CfnBudget.NotificationProperty(
+                        notification_type=kind,
+                        comparison_operator="GREATER_THAN",
+                        threshold=percent,
+                    ),
+                    subscribers=[subscriber],
+                )
+                for kind, percent in (("ACTUAL", 80), ("FORECASTED", 100))
+            ],
+        )
+        monitor = ce.CfnAnomalyMonitor(
+            self,
+            "SpendAnomalyMonitor",
+            monitor_name=self.project_name,
+            monitor_type="CUSTOM",
+            monitor_specification=json.dumps(
+                {"Tags": {"Key": "Project", "Values": [self.project_name]}}
+            ),
+        )
+        ce.CfnAnomalySubscription(
+            self,
+            "SpendAnomalySubscription",
+            subscription_name=self.project_name,
+            frequency="DAILY",
+            monitor_arn_list=[monitor.attr_monitor_arn],
+            subscribers=[
+                ce.CfnAnomalySubscription.SubscriberProperty(
+                    type="EMAIL", address=email
+                )
+            ],
+            # An anomaly worth about a day of the monthly budget.
+            threshold_expression=json.dumps(
+                {
+                    "Dimensions": {
+                        "Key": "ANOMALY_TOTAL_IMPACT_ABSOLUTE",
+                        "MatchOptions": ["GREATER_THAN_OR_EQUAL"],
+                        "Values": [str(round(monthly_usd / 30, 2))],
+                    }
+                }
+            ),
+        )
 
     def _create_job_queue(self) -> batch.JobQueue:
         # A job that can never be placed sits in RUNNABLE indefinitely: the job
@@ -636,13 +796,7 @@ class NewsletterStack(Stack):
                 # Without an explicit group Batch logs into /aws/batch/job with NO
                 # retention, so a weekly job accumulates logs forever and the
                 # project's output is mixed in with every other Batch workload's.
-                log_group=logs.LogGroup(
-                    self,
-                    "NewsletterJobLogGroup",
-                    log_group_name=f"/aws/batch/{self._get_resource_name('newsletter')}",
-                    retention=self.LOG_RETENTION,
-                    removal_policy=RemovalPolicy.DESTROY,
-                ),
+                log_group=self.job_log_group,
             ),
         )
 
@@ -794,6 +948,7 @@ def main() -> None:
             vpc_id=config.resources.vpc_id,
             subnet_ids=config.resources.subnet_ids,
             cron_expression=config.resources.cron_expression,
+            monthly_budget_usd=config.resources.monthly_budget_usd,
             # Empty when no sender is configured, never ``["None"]`` (which would
             # subscribe "None" to the topic and scope SES to a bogus sender).
             email_addresses=(
