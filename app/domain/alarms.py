@@ -1,11 +1,12 @@
 """The alarm format, and the address check that decides who an issue goes to."""
 
+import logging
 from datetime import UTC, datetime
 
 from email_validator import EmailNotValidError
 from email_validator import validate_email as _validate_email
 
-from app.logger import logger
+logger = logging.getLogger(__name__)
 
 
 def format_alarm(

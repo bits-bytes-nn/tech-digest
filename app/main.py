@@ -6,6 +6,7 @@ application services; nothing else in ``app`` constructs an adapter.
 
 import argparse
 import functools
+import logging
 import os
 import sys
 from pathlib import Path
@@ -41,8 +42,10 @@ from app.application.pipeline import (
 from app.configs import Config
 from app.domain.constants import AppConstants, EnvVars, Language, LocalPaths, SSMParams
 from app.domain.text import mask_emails
-from app.logger import is_running_in_aws, logger
+from app.logger import is_running_in_aws
 from app.paths import APP_DIR, REPO_ROOT
+
+logger = logging.getLogger(__name__)
 
 ROOT_DIR: Path = Path("/tmp") if is_running_in_aws() else REPO_ROOT
 

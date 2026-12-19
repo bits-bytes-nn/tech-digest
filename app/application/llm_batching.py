@@ -2,6 +2,7 @@
 fallback, the retry policy, and the tag parser for model output."""
 
 import functools
+import logging
 import math
 import time
 from collections.abc import Callable
@@ -17,7 +18,8 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, Field
 from tqdm import tqdm
 
-from app.logger import logger
+logger = logging.getLogger(__name__)
+
 
 # Retry policy for a single Bedrock call, shared by the batch processor's
 # sequential fallback and by ``retry_with_backoff``.

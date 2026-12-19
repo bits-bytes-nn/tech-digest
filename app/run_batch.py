@@ -1,4 +1,5 @@
 import argparse
+import logging
 import sys
 from datetime import UTC, datetime
 from typing import Any
@@ -14,7 +15,9 @@ from app.configs import Config
 from app.domain.alarms import validate_email
 from app.domain.constants import AppConstants, SSMParams
 from app.domain.text import mask_emails
-from app.logger import is_running_in_aws, logger
+from app.logger import is_running_in_aws
+
+logger = logging.getLogger(__name__)
 
 
 def main(job_prefix: str, **kwargs: Any) -> None:

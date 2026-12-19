@@ -5,6 +5,7 @@ cleans it is a trust boundary. No model call happens in this module: the
 summarizer service hands it the model's answer.
 """
 
+import logging
 import re
 from collections.abc import Callable
 from html import escape, unescape
@@ -34,7 +35,8 @@ from app.domain.post import Post, is_safe_url, product_key, relevance_key
 # The terminal-colon rule lives in ``quality_metrics`` so the corrector below and
 # the rubric that scores it share one pattern and cannot disagree.
 from app.domain.quality_metrics import KO_TERMINAL_COLON
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 
 class SummarizerConfig:

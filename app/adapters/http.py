@@ -6,6 +6,7 @@ redirect hop before connecting.
 
 import io
 import ipaddress
+import logging
 import socket
 import time
 import warnings
@@ -17,7 +18,8 @@ from PIL import Image, UnidentifiedImageError
 from requests.exceptions import RequestException
 
 from app.domain.post import is_safe_url
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # Cap on redirects we will follow per request. Bounds redirect-chain abuse and
 # keeps a misbehaving source from looping us.

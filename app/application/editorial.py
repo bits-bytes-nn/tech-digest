@@ -1,11 +1,13 @@
 import json
+import logging
 
 from app.application.llm_batching import HTMLTagOutputParser, retry_with_backoff
 from app.application.ports import ChatModelProvider
 from app.application.prompts.prompts import EditorialRankingPrompt
 from app.domain.constants import LanguageModelId
 from app.domain.post import Post
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # Output cap for the ranking call: a list of ids, plus the reasoning the
 # filtering models do whether asked or not (the filter's own cap).

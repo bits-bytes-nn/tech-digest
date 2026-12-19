@@ -8,6 +8,7 @@ changed with Sonnet 5 (plus the thinking off-switch rule that changed with the
 Claude 5 generation).
 """
 
+import logging
 import os
 import re
 from typing import Any, ClassVar, Literal
@@ -19,7 +20,8 @@ from langchain_core.callbacks import BaseCallbackHandler
 from pydantic import BaseModel
 
 from app.domain.constants import DEFAULT_PROJECT_NAME, EnvVars, LanguageModelId
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 
 class TokenUsageLogger(BaseCallbackHandler):

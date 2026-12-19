@@ -1,8 +1,10 @@
 """What counts as article content in a page's HTML."""
 
+import logging
+
 from bs4 import BeautifulSoup
 
-from app.logger import logger
+logger = logging.getLogger(__name__)
 
 
 def visible_text(html: str) -> str:

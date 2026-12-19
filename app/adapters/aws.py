@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import time
 from email.mime.multipart import MIMEMultipart
@@ -17,7 +18,8 @@ from app.domain.constants import (
     BATCH_ATTEMPTS,
     BATCH_RUNNABLE_LIMIT_MINUTES,
 )
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_BATCH_POLL_INTERVAL: int = 30
 # The longest a submitted job can live: queued in RUNNABLE until the queue cancels

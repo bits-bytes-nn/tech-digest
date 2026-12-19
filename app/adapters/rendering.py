@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import shutil
 import time
@@ -26,10 +27,11 @@ from app.domain.newsletter import (
     estimate_reading_minutes,
 )
 from app.domain.post import relevance_key
-from app.logger import logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from selenium import webdriver
+
+logger = logging.getLogger(__name__)
 
 
 class NewsletterRenderer:
