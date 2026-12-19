@@ -98,7 +98,9 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 - **Batch**. 파이프라인 컨테이너를 EC2에서 돌립니다. 스팟을 먼저 쓰고 온디맨드로 넘어갑니다.
 - **EventBridge**. 정해진 일정에 실행합니다(템플릿 기본값: 금요일 01:00 UTC, prod는 토요일).
-- **S3**. 설정, 수신자 목록, 생성된 뉴스레터, 글 HTML을 보관합니다.
+- **S3**. 수신자 목록, 생성된 뉴스레터, 전달 원장을 보관합니다(stage 설정은 이미지에 들어갑니다).
+- **CloudWatch**. 실행이 없는 주, 떨어진 예약 트리거, 배달되지 못한 실패 알림에 경보를 걸고, 선택적으로
+  월 예산과 비용 이상 탐지를 둡니다.
 - **SSM Parameter Store**. LangChain API 키(직접 넣는 SecureString)와 Batch 큐/정의 이름을
   저장합니다.
 - **SES**로 뉴스레터를 전달하고, **SNS**로는 문제가 있을 때만 알림을 보냅니다.

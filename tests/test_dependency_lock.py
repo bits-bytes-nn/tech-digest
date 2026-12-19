@@ -87,3 +87,16 @@ class TestTheDockerfile:
     )
     def test_base_image_is_digest_pinned(self, line):
         assert "@sha256:" in line, f"unpinned base image: {line}"
+
+
+class TestCiRunsTheMakefileGate:
+    """`make check` is the gate a laptop runs; CI runs its targets one by one so
+    each has its own step name. A target added to one list and not the other
+    would make the two gates differ."""
+
+    def test_every_check_target_is_a_ci_step(self):
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        [deps] = re.findall(r"^check:(.*)$", makefile, re.M)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        steps = set(re.findall(r"run: make ([\w-]+)", ci))
+        assert set(deps.split()) <= steps, set(deps.split()) - steps
