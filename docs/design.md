@@ -16,14 +16,15 @@
 | 메일 모양·레이아웃 손보기 | [13. 렌더링](#13-뉴스레터-렌더링-appadaptersrenderingpy), [14. 템플릿](#14-이메일-템플릿-apptemplates) |
 | 새 모델로 갈아타기 | [5. 상수](#5-상수--enum-appdomainconstantspy), [8. 모델 팩토리](#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy) |
 | 비용이 얼마나 드는지, 어디에 쓰이는지 | [8. 모델 팩토리](#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy), [13. 렌더링](#13-뉴스레터-렌더링-appadaptersrenderingpy) |
-| 메일이 안 왔을 때, 알림을 받았을 때 | [22. 운영 런북](#22-운영-런북), [SNS 알림](#sns-알림), [7. 크롤러 헬스](#7-크롤러-헬스-추적) |
+| 메일이 안 왔을 때, 알림을 받았을 때 | [`operations.md`](./operations.md), [SNS 알림](#sns-알림), [7. 크롤러 헬스](#7-크롤러-헬스-추적) |
 | 왜 다르게 만들지 않았는지 | [23. 알려진 한계](#23-알려진-한계--향후-과제) |
-| 어떤 결정이 어떤 측정과 사고에서 나왔는지 | [`CHANGELOG.md`](./CHANGELOG.md) |
+| 어떤 결정이 어떤 측정과 사고에서 나왔는지 | [`decisions.md`](./decisions.md) |
 
 이 프로젝트에서 고쳐 온 버그는 대부분 **조용히 잘못되는** 종류였습니다. 소스 하나가
 막혀도 실행은 성공으로 끝나고, 요약이 실패해도 메일은 나가고, 점수가 흔들려도 아무 로그도
 남지 않습니다. 그래서 규칙마다 그 규칙이 막는 실패를 한 문장으로 같이 적었습니다. 그 실패가
-실제로 일어난 경위와 측정 기록은 `docs/CHANGELOG.md`에 주제별로 모아 두었습니다.
+실제로 일어난 경위와 측정 기록은 `docs/decisions.md`에 주제별로 모아 두었고, 릴리스 단위의 변경은
+루트의 `CHANGELOG.md`에 최신순으로 적습니다.
 
 ## 목차
 
@@ -114,7 +115,7 @@ tech-digest/
 ├── app/
 │   ├── main.py                  # Batch 진입점 + 컴포지션 루트 (어댑터를 만들어 서비스에 연결)
 │   ├── run_batch.py             # Batch 잡 제출 및 대기 CLI
-│   ├── logger.py                # 로깅 + AWS 환경 감지
+│   ├── logger.py                # `app` 로거 설정(모듈마다 그 자식 로거) + AWS 환경 감지
 │   ├── paths.py                 # 패키지·저장소 루트 경로의 기준점
 │   ├── Dockerfile-batch         # Batch 이미지 (Python 3.12 + Chrome)
 │   ├── configs/
@@ -160,8 +161,7 @@ tech-digest/
 │   │   ├── template.html        # 뉴스레터 셸
 │   │   └── article.html         # 독립 글 셸 (같은 카드·스타일 재사용)
 │   ├── assets/                  # 로고 원본 (런타임 로고는 CDN에서 받습니다)
-│   ├── requirements.txt         # 호환 범위 (사람이 편집)
-│   └── requirements.lock        # 실제 설치 버전, 전이 의존성까지 전부 `==` 고정 (생성물)
+│   └── requirements.lock        # `uv.lock`의 내보내기(해시 포함). 이미지가 설치 (생성물)
 ├── scripts/
 │   ├── deploy_infra.py          # AWS CDK 스택 (Batch + IAM + 스케줄)
 │   ├── put_inference_profiles.py # 비용 귀속용 애플리케이션 추론 프로파일
@@ -169,10 +169,16 @@ tech-digest/
 │   ├── replay_filter.py         # 지난 주 실제 후보로 필터 재채점·비교 (score만 유료)
 │   └── eval_summary_quality.py  # 출력 품질 루브릭 (채점 무료, --regenerate만 유료)
 ├── tests/                       # pytest 스위트
-├── docs/                        # 설계 문서, 변경 이력(CHANGELOG.md), 다이어그램
-├── pyproject.toml               # 도구 설정: ruff, mypy, pytest
+├── docs/                        # 설계(design.md), 운영(operations.md), 결정 기록(decisions.md), 다이어그램
+├── pyproject.toml               # 의존성 선언의 유일한 출처 + 도구 설정(ruff, mypy, pytest, coverage, import-linter)
+├── uv.lock                      # 해석된 의존성 전체 (생성물, `make lock`)
+├── .python-version              # Python 버전 고정 (uv, CI)
+├── Makefile                     # CI 게이트와 같은 명령 (`make check`, `make lock`, `make synth`)
+├── .pre-commit-config.yaml      # 커밋 전 빠른 검사 (ruff, 임포트 계약, 잠금 파일, gitleaks)
+├── AGENTS.md / CLAUDE.md        # 이 저장소의 작업 규칙
+├── CHANGELOG.md                 # 주요 변경, 최신순
 ├── .github/dependabot.yml       # 주간 GitHub Actions 업데이트 PR
-└── .github/workflows/           # ci.yml(의존성 감사, lint, type-check, test, 필터 평가 드라이런, cdk synth), workflow-lint.yml(actionlint)
+└── .github/workflows/           # ci.yml(의존성 감사, 게이트, cdk synth, Docker 빌드, 비밀값 검사), workflow-lint.yml(actionlint)
 ```
 
 **계층과 의존 방향.** 코드는 세 계층으로 나뉩니다. `domain`은 입출력이 없는 규칙이고,
@@ -182,8 +188,8 @@ tech-digest/
 만들어 서비스에 넘깁니다. 포트는 바깥 시스템을 떼어 놓을 때만 둡니다. 모델 제공자
 (`ChatModelProvider`), 수집(`PostSource`), 저장소(`ObjectStore`), 메일(`Mailer`),
 알림(`AlarmPublisher`), 렌더러(`NewsletterBuilderPort`)가 그렇습니다. 로컬 CLI인
-`run_batch.py`는 AWS 어댑터를 직접 부릅니다. `tests/test_architecture.py`가 소스의 임포트를
-읽어 이 규칙을 검사합니다(§20).
+`run_batch.py`는 AWS 어댑터를 직접 부릅니다. 이 규칙은 `pyproject.toml`의
+`[tool.importlinter]` 계약으로 적고 `make imports`(`lint-imports`)가 검사합니다(§20).
 
 > **임포트 경로.** 모든 코드가 `app` 패키지 하나를 루트로 `app.domain`, `app.application`,
 > `app.adapters`, `app.configs`처럼 임포트합니다. 진입점은 저장소 루트에서
@@ -931,7 +937,7 @@ URL이 Amazon이나 AWS가 낸 글임을 보여주면 AWS 서비스 이름이 �
 기능을 소개하는 글 등)입니다. 출시 행사의 키노트 발표 글처럼 그 글에서 여러 출시를 처음 발표하는
 글은 포함 주제이고, 출시를 설명하면 0.90, 이름만 나열하면 0.85입니다. 앞서 다른 곳에 발표된 출시를
 모아 각 출시 글을 가리키는 라운드업(주간·월간 "무엇이 나왔나")은 0.15입니다. 둘을 가르는 기준은
-출시가 그 글에서 처음 발표되는지입니다(경위는 CHANGELOG).
+출시가 그 글에서 처음 발표되는지입니다(경위는 `decisions.md`).
 prod의 포함 주제는 "새로 출시된 AWS AI 서비스·기능·모델의 발표"이고, 실습 예제로 새 기능을 소개하는
 글과 여러 출시를 한꺼번에 발표하는 글은 넣되 기존 기능만 쓰는 튜토리얼, 고객 사례, 이전 출시의
 라운드업은 뺀다고 문구에 적어 둡니다.
@@ -959,7 +965,7 @@ False). 점수·사유만 내는 답에 사고 토큰을 쓸 이유가 없고, �
 말하는데, Claude 5 세대와 GPT 모델 모두 샘플링 파라미터를 받지 않아 그리디 디코딩을 요청할 수
 없습니다. 그래서 모델은 같은 실제 후보를 두 번 채점했을 때 `min_score`를 넘나드는 글이 가장 적은
 쪽으로 고릅니다. GPT 계열은 Sonnet 5.5보다 훨씬 덜 흔들렸고, GPT-6.2 Sol은 GPT-6.1 Sol보다 덜
-흔들리면서 출력 토큰도 적었습니다(측정 기록은 CHANGELOG). 필터 호출에는 캐시 지점을 넣지 않습니다.
+흔들리면서 출력 토큰도 적었습니다(측정 기록은 `decisions.md`). 필터 호출에는 캐시 지점을 넣지 않습니다.
 넣어도 Bedrock의 암묵적 캐시보다 더 읽히는 것이 없었기 때문입니다. 다른 모델로 바꾸기 전에는
 `scripts/replay_filter.py score --model <id>`로 설정을 건드리지 않고 실제 후보를 채점해
 라인업과 흔들림을 비교하세요.
@@ -1180,7 +1186,7 @@ KO의 원칙 6·7은 문체 규칙이고 우선순위가 분량·구체성(원�
 `filter_on_visible_text`가 기본 True입니다. 필터가 판정하는 건 주제 적합성과 품질 등급이고
 그 정보는 산문에 있습니다. 원시 HTML을 보내면 필터 입력 토큰의 대부분이 내비게이션 바와 인라인
 스타일과 스크립트이고, 필터링이 이 파이프라인 Bedrock 비용의 가장 큰 몫이라 그대로 청구서가
-됩니다(실측 효과는 CHANGELOG).
+됩니다(실측 효과는 `decisions.md`).
 
 #### 요약기는 HTML을 받지만 페이지 전체를 받지는 않습니다
 
@@ -1391,7 +1397,7 @@ Haiku이고, 형식이 깨진 출력을 복구하는 역할만 합니다. 프롬
 몇 편뿐이면 한 편이 한 번 달라져도 평균이 크게 움직입니다. 그래서 단일 실행의 작은 차이를
 프롬프트 수정 탓으로 돌리지 않고, 같은 원문으로 여러 번 재생성해 차원을 함께 봅니다. 한
 지시문이 다른 차원을 무너뜨리는 일이 흔하기 때문입니다. 지금까지의 튜닝 회차와 수치는
-CHANGELOG에 있습니다.
+`decisions.md`에 있습니다.
 
 ---
 
@@ -1737,6 +1743,18 @@ boto3를 얇게 감싸고 호출마다 로그를 남기는 래퍼입니다. 실�
 - **스케줄**: 예약 호출이 재시도 후에도 대상에 배달되지 못하면 이벤트가 SQS 데드레터 큐에
   들어가고, 그 큐 깊이에 걸린 경보가 울립니다. 그 주 다이제스트가 조용히 누락되지 않게
   하기 위해서입니다.
+- **실행 누락**(`<project>-<stage>-missing-run`): 요약 단계까지 간 실행은 `RUN_SUMMARY` 줄을
+  하나 남기고, 로그 그룹의 메트릭 필터가 이를 `RunsCompleted`로 셉니다. 7일 창(CloudWatch 한도이자
+  스케줄 간격)에서 합이 1 미만이면 울리고, 데이터가 없으면 위반으로 봅니다. 스케줄이 꺼졌거나,
+  트리거가 오지 않았거나, 잡이 시작되지 않은 경우를 잡습니다. 위의 두 경보가 실패를 잡는다면
+  이 경보는 "아무 일도 없었음"을 잡습니다. 스케줄이 있는 스테이지에만 만듭니다.
+- **실패 알림 미전달**(`<project>-<stage>-batch-job-failed-undelivered`): FAILED 규칙이 SNS로
+  배달하지 못하면(`AWS/Events` `FailedInvocations`) 울립니다. 다른 어떤 경보도 보고하지 못하는
+  유일한 실패입니다.
+- **비용**(`resources.monthly_budget_usd`를 설정한 스테이지만): `Project` 태그 기준의 월 예산
+  (실제 80%, 예측 100%)과 비용 이상 탐지 구독(하루 예산치 이상의 이상 비용)이 발신자 주소로
+  메일을 보냅니다. 태그가 두 스테이지에 걸치므로(공유 NAT는 dev 스택 소유) 한 스테이지에만
+  설정합니다.
 
 ### 전달 원장 (중복 발송 가드)
 
@@ -1801,7 +1819,7 @@ SSM에서 Batch 잡 큐/정의 이름을 조회하고, 파라미터를 정제한
   합성 시점의 커밋(`BUILD_COMMIT`, `app/` 아래에 커밋하지 않은 변경이 있으면 `-dirty`를 붙이고
   경고)과 stage 설정 파일의 SHA-256 앞 12자(`BUILD_CONFIG_SHA256`)를 잡 환경에 넣습니다. 앱은
   이 둘을 `RUN_SUMMARY`의 `build`로 남깁니다. 합성과 배포가 같은 코드를 돌리므로 더러운 트리를
-  거부하지 않고 표시만 합니다. 배포는 커밋한 트리에서 합니다(§22).
+  거부하지 않고 표시만 합니다. 배포는 커밋한 트리에서 합니다([`operations.md`](./operations.md)).
 
 - **VPC**. `vpc_id`/`subnet_ids`가 주어지면 기존 VPC를 가져오고, 아니면 퍼블릭
   서브넷과 `PRIVATE_WITH_EGRESS` 서브넷, 그리고 NAT 게이트웨이 1개를 갖춘 2-AZ
@@ -1835,8 +1853,10 @@ SSM에서 Batch 잡 큐/정의 이름을 조회하고, 파라미터를 정제한
     리소스는 크로스 리전 프로파일이 다른 리전의 모델로 라우팅하므로 리전을 와일드카드로
     둡니다.
   - 매니지드 정책은 Batch용 ECS-on-EC2 인스턴스 역할에만 남깁니다.
-- **SNS**. 토픽을 만들고, 설정된 발신자 주소(운영자가 보는 메일함)가 있으면 구독시킵니다. 토픽에
-  연결되는 앱·인프라 경보는 [SNS 알림](#sns-알림)에 정리했습니다.
+- **SNS**. 토픽을 만들고, 설정된 발신자 주소(운영자가 보는 메일함)가 있으면 구독시킵니다.
+  토픽 정책은 TLS가 아닌 발행을 거부하고(`enforce_ssl`), CloudWatch 경보의 발행을 이 계정
+  출처로만 명시적으로 허용합니다. EventBridge 대상이 쓰는 토픽 정책이 기본 정책을 대체하기
+  때문입니다. 토픽에 연결되는 앱·인프라 경보는 [SNS 알림](#sns-알림)에 정리했습니다.
 - **로그 보존.** Batch 잡 로그는 전용 로그 그룹에 3개월 보존으로 남깁니다. 그룹을 지정하지
   않으면 Batch가 보존 기간 없는 공용 그룹에 씁니다.
 - **컴퓨트**. EC2 스팟 + 온디맨드 컴퓨트 환경의 Batch 잡 정의(2 vCPU / 2 GiB)입니다.
@@ -1896,26 +1916,23 @@ SSM에서 Batch 잡 큐/정의 이름을 조회하고, 파라미터를 정제한
   쓰기는 `/srv`가 아니라 `/tmp`(`ROOT_DIR`)로 갑니다.
 - 베이스 이미지는 **digest로 고정**해 재현 가능한 빌드를 보장합니다(태그와
   digest를 함께 갱신).
-- **의존성 락(`app/requirements.lock`).** `requirements.txt`는 "호환되는 범위"를 선언하고
-  `requirements.lock`은 "실제로 설치되는 버전"을 전이 의존성까지 전부 `==`로 고정하며,
-  Dockerfile은 **락에서** 설치합니다. 범위만 두면 이미지를 빌드할 때마다 범위가 다시
-  해석되어, 같은 커밋을 두 번 배포해도 CI가 검증하지 않은 서로 다른 코드가 나갈 수 있습니다.
-  락은 개발 머신이 아니라 실제 타깃 플랫폼(cp312/linux-amd64) 컨테이너 안에서 해석합니다
-  (휠이 그 플랫폼 기준으로 선택되므로). 재생성 명령은 락 파일 헤더에 있습니다.
-  CI도 이 락을 constraints로 씁니다(`pip install -r requirements.txt -c
-  app/requirements.lock`). 그러지 않으면 CI는 범위를 최신으로 해석하고 이미지는 락을
-  설치하므로, 테스트가 운영에 도달하지 않는 버전을 검증하게 됩니다. 이미지에 들어가지 않는
-  `aws-cdk-lib`는 락에 없고, 대신 루트 `requirements.txt`에 `==`로 고정합니다.
-  `tests/test_dependency_lock.py`가 락과 Dockerfile·CI가 이 규칙을 지키는지 검사합니다.
+- **의존성 락.** 범위는 `pyproject.toml` 한 곳에 선언하고(런타임, `infra` 추가 의존성의
+  `aws-cdk-lib`, `dev` 추가 의존성의 게이트 도구), `uv.lock`이 전이 의존성까지 전부 고정합니다.
+  빌드 컨텍스트가 `app/`이라 이미지는 `uv.lock`을 직접 읽지 못하므로, 그 내보내기인
+  `app/requirements.lock`(해시 포함, 런타임 의존성만)을 `--require-hashes --no-deps`로
+  설치합니다. 범위만 두면 이미지를 빌드할 때마다 범위가 다시 해석되어, 같은 커밋을 두 번 배포해도
+  CI가 검증하지 않은 서로 다른 코드가 나갈 수 있습니다. `make lock`이 둘을 함께 갱신하고,
+  `make lock-check`(CI, pre-commit)가 어느 하나라도 낡으면 실패합니다.
+  `tests/test_dependency_lock.py`는 선언한 런타임 의존성이 모두 내보내기에 있는지, 모든 항목이
+  고정·해시되어 있는지, 게이트 도구와 CDK가 이미지에 들어가지 않는지, Dockerfile이 내보내기만
+  설치하는지 검사합니다.
 - **코드가 임포트하지 않는 패키지는 요구사항에 두지 않습니다.** 코드는 `langchain-core`·
   `langchain-aws`·`langchain-classic`만 임포트하고 `langchain` 메타패키지는 쓰지 않습니다.
-  쓰지 않는 의존성도 이미지에 그대로 실려 빌드와 배포를 느리게 합니다. 요구사항을
-  바꾸면 락을 재생성해야 합니다. 요구사항에서만 빼면 이미지는 락을 따라 계속 설치하므로
-  지웠다는 착각만 남습니다.
-- **빌드 컨텍스트에서 뺄 것.** 이미지 자산은 컨텍스트를 `app/`으로 잡으므로
-  루트의 `.dockerignore`는 **적용되지 않습니다**(Docker는 `app/.dockerignore`를
-  찾고, CDK는 자기 `exclude` 목록을 씁니다). 그래서 제외 규칙은
-  `deploy_infra.IMAGE_ASSET_EXCLUDES` 한 곳에 둡니다.
+  쓰지 않는 의존성도 이미지에 그대로 실려 빌드와 배포를 느리게 합니다. 의존성을
+  바꾸면 `make lock`으로 잠금 파일을 다시 만듭니다.
+- **빌드 컨텍스트에서 뺄 것.** 이미지 자산은 컨텍스트를 `app/`으로 잡고 CDK가 자기 `exclude`
+  목록을 넘기므로, 제외 규칙은 `deploy_infra.IMAGE_ASSET_EXCLUDES` 한 곳에 둡니다(루트
+  `.dockerignore`는 적용되지 않아 두지 않습니다).
   - 로컬 수신자 목록(`assets/recipients-*.txt`). 수신자는 런타임에 항상 S3에서 받으므로
     실제 주소가 이미지에 들어갈 이유가 없습니다.
   - 도구 캐시(`.mypy_cache`, `.pytest_cache`, `.ruff_cache`)와 `.env`. 하위 디렉터리에
@@ -1931,7 +1948,9 @@ SSM에서 Batch 잡 큐/정의 이름을 조회하고, 파라미터를 정제한
 ## 20. 테스트 & CI/CD
 
 도구 설정은 `pyproject.toml` 한 곳에 모아 두었습니다. pytest(importlib 임포트 모드,
-`--strict-config`), ruff(린트와 포맷), mypy가 전부 여기서 나옵니다.
+`--strict-config`), ruff(린트와 포맷), mypy, 커버리지 기준(`[tool.coverage.report] fail_under`),
+임포트 계약(`[tool.importlinter]`)이 전부 여기서 나옵니다. 실행 명령은 `Makefile`에 두고 CI도
+같은 대상을 부르므로, `make check`가 통과하면 CI의 게이트도 통과합니다.
 
 `tests/`는 네트워크를 타지 않고 몇 초면 끝납니다. 이건 규칙입니다. `conftest.py`의 자동
 fixture(`no_network`)가 실제 연결과 호스트 이름 조회를 막아, 테스트가 실제 사이트에 접속하면
@@ -1950,12 +1969,13 @@ fixture(`no_network`)가 실제 연결과 호스트 이름 조회를 막아, 테
 컴포넌트 표 행 수가 같은지를 검사합니다. 문서의 수치를 실측과 대조하는 검사는 두지 않으므로,
 이 문서에는 금방 낡는 테스트 개수나 커버리지 수치를 적지 않습니다.
 
-**계층.** `tests/test_architecture.py`는 `app/` 아래 소스의 임포트를 AST로 읽어 의존 방향(§3)을
-검사합니다. 도메인은 애플리케이션·어댑터·설정과 AWS SDK·HTTP·브라우저·LLM 라이브러리를,
-서비스는 어댑터와 AWS SDK·HTTP·`langchain_aws`를 임포트하지 못하고, 어댑터는 포트 말고는
-애플리케이션을 임포트하지 못합니다. 함수 안의 지연 임포트도 셉니다. 예외는 하나입니다. 재시도
-판정을 맡은 `llm_batching.py`는 `langchain_aws`가 그대로 다시 던지는 botocore 예외를 알아봐야
-해서 `botocore.exceptions`의 예외 클래스만 임포트합니다(§8).
+**계층.** `[tool.importlinter]`의 계약 네 개가 의존 방향(§3)을 검사합니다. 진입점 → 어댑터 →
+애플리케이션 → 도메인의 계층 계약, 어댑터가 서비스를 임포트하지 않는다는 계약, 도메인과 공용
+모듈(`logger.py`, `paths.py`)이 설정·AWS SDK·HTTP·브라우저·LLM 라이브러리를 모른다는 계약,
+서비스가 AWS SDK·HTTP·`langchain_aws`를 직접 부르지 않는다는 계약입니다. 직접 임포트뿐 아니라
+다른 모듈을 거친 간접 임포트도 셉니다. 예외는 하나입니다. 재시도 판정을 맡은 `llm_batching.py`는
+`langchain_aws`가 그대로 다시 던지는 botocore 예외를 알아봐야 해서 `botocore.exceptions`를
+임포트합니다(§8).
 
 의존성 락은 §19, 출력 품질 루브릭은 아래 평가 하네스에서 다룹니다.
 
@@ -2001,32 +2021,35 @@ fixture(`no_network`)가 실제 연결과 호스트 이름 조회를 막아, 테
 
 ### CI
 
-`.github/workflows/ci.yml`이 `main`으로의 push, 모든 PR, 그리고 매주 월요일 일정으로 돕니다. 세
-개의 잡으로 나뉩니다. 동시 실행 그룹에 이벤트 종류가 들어 있어 `main` push가 주간 실행을 취소하지
-않습니다.
+`.github/workflows/ci.yml`이 `main`으로의 push, 모든 PR, 그리고 매주 월요일 일정으로 돕니다. 동시
+실행 그룹에 이벤트 종류가 들어 있어 `main` push가 주간 실행을 취소하지 않습니다. 모든 잡은 uv를
+`UV_VERSION`으로 고정해 설치하고 Python은 `.python-version`을 따릅니다.
 
-의존성 감사 잡은 `pip-audit`으로 `app/requirements.lock`을 그대로(`--no-deps`) 감사하고 알려진
-취약점이 있으면 실패합니다. 이 작업은 신뢰할 수 없는 HTML·피드·이미지를 파싱하므로, 락을 고정한 채
-취약점이 공개되는 경우를 잡으려고 주간 일정이 있습니다. 별도 잡이라 새 권고가 나와도 열린 PR의
-린트·테스트는 그대로 돕니다. 고친 릴리스가 아직 없는 orjson 권고만 id로 제외하고, 고친 버전이 나오면
-제외를 지웁니다.
+의존성 감사 잡은 이미지가 설치하는 런타임 의존성 집합을 설치한 뒤 `pip-audit`으로 그 설치본을
+감사하고, 알려진 취약점이 있으면 실패합니다. 이 작업은 신뢰할 수 없는 HTML·피드·이미지를
+파싱하므로, 잠금 파일을 고정한 채 취약점이 공개되는 경우를 잡으려고 주간 일정이 있습니다. 별도
+잡이라 새 권고가 나와도 열린 PR의 린트·테스트는 그대로 돕니다. 고친 릴리스가 아직 없는 orjson
+권고만 id로 제외하고, 고친 버전이 나오면 제외를 지웁니다.
 
-다음 잡은 의존성 설치, `ruff check`, `ruff format --check`, mypy, 커버리지를 포함한 pytest, 그리고
-필터 평가 하네스 드라이런을 실행합니다.
+게이트 잡은 `make lock-check`, `uv sync --frozen --extra dev`, 그리고 `make lint`·`typecheck`·
+`imports`·`test`·`eval-dry-run`을 차례로 실행합니다.
 
 - mypy는 차단형이고 `mypy app scripts`로 진입점인 `main.py`와 `run_batch.py`를 포함한 패키지
   전체와 CDK 스택·평가 도구 스크립트를 검사합니다.
-- pytest에는 `--cov-fail-under`가 붙어 있습니다(값은 `ci.yml`). 목표치가 아니라 퇴행 방지선이라 실제
-  커버리지에서 한두 포인트 안으로 유지하고, 커버리지가 오르면 바닥도 같이 올립니다. 그래야
-  커버된 경로의 테스트를 지웠을 때 여기서 실패합니다.
-- 의존성은 `app/requirements.lock`을 constraints로 걸어 설치합니다(§19).
-- **게이트 도구 자체도 정확히 고정합니다**(`pytest`, `pytest-cov`, `ruff`, `mypy`). 하한만
-  두면 CI는 매번 최신을 받고 개발자 환경은 예전 것을 그대로 쓰므로, 로컬이 깨끗하다는
-  사실이 알려주는 바가 없고 코드 변경 없이 도구 릴리스만으로 CI가 깨질 수 있습니다. 버전을
-  올릴 때는 같은 커밋에서 게이트를 로컬로 돌려 확인합니다. 하한으로 되돌아가지 않도록
-  테스트로 고정해 두었습니다.
+- 커버리지 기준은 목표치가 아니라 퇴행 방지선이라 실제 커버리지에서 한두 포인트 안으로 유지하고,
+  커버리지가 오르면 기준도 같이 올립니다. 그래야 커버된 경로의 테스트를 지웠을 때 여기서 실패합니다.
+- **게이트 도구 자체도 정확히 고정합니다**(`pytest`, `pytest-cov`, `ruff`, `mypy`,
+  `import-linter`, `pre-commit`). 하한만 두면 CI는 매번 최신을 받고 개발자 환경은 예전 것을
+  그대로 쓰므로, 로컬이 깨끗하다는 사실이 알려주는 바가 없습니다. `uv.lock`과
+  `uv sync --frozen`이 CI와 로컬을 같은 버전으로 맞춥니다.
 
-마지막 잡은 `config-ci-batch.yaml`로 `cdk synth`를 돌려 인프라가 컴파일되는지 봅니다. 앱이
+Docker 잡은 CDK 이미지 자산과 같은 컨텍스트(`app/`)와 파일로 이미지를 빌드하고, 네트워크와 자격
+증명 없이 진입점을 임포트하고 Chrome 바이너리가 있는지 확인합니다. synth는 이미지 자산을 빌드하지
+않으므로, 이 잡이 없으면 깨진 Dockerfile이나 잠금 파일이 `cdk deploy` 때에야 드러납니다. 비밀값
+검사 잡은 전체 이력을 gitleaks로 훑습니다. stage 설정과 수신자 목록은 gitignore 대상이지만 실수로
+추가되면 실제 주소와 ARN이 새어 나가기 때문입니다.
+
+synth 잡은 `config-ci-batch.yaml`로 `cdk synth`(`make synth`)를 돌려 인프라가 컴파일되는지 봅니다. 앱이
 AWS를 호출하지 않으므로(§18) 자격 증명 없이 더미 `CDK_DEFAULT_ACCOUNT`와
 `CDK_SYNTH_DUMMY_AZS=1`만으로 VPC까지 합성됩니다. CDK CLI 버전은 고정하고 Node는 현재 LTS를
 씁니다.
@@ -2037,7 +2060,7 @@ synth가 성공한다는 건 컴파일된다는 뜻일 뿐입니다. S3 권한�
 접두사 범위, Bedrock 리소스 네 종류, 재시도 전략, RUNNABLE 취소 세 가지, Spot 우선 순서,
 FAILED 규칙의 대상, 잡 역할과 인스턴스 역할의 분리, 그리고 최소 권한 주장들(S3에 삭제 권한
 없음, `kms:ViaService`와 `ses:FromAddress` 조건, SSM 경로, 잡 역할에 매니지드 정책 없음,
-IMDSv2 필수, 스케줄 DLQ, 로그 보존, 잡 타임아웃), 컴퓨트 환경의 AL2023 이미지 타입을 확인합니다. 합성 결과는 pytest 임시
+IMDSv2 필수, 스케줄 DLQ, 로그 보존, 잡 타임아웃), 실행 누락·실패 알림 미전달 경보, TLS 전용 토픽, 비용 가드, 컴퓨트 환경의 AL2023 이미지 타입을 확인합니다. 합성 결과는 pytest 임시
 디렉터리에 씁니다(기본 위치는 실행마다 `app/` 사본을 남깁니다). jsii에 Node가 필요해서
 Node가 없는 환경에서는 건너뜁니다.
 
@@ -2045,9 +2068,8 @@ Node가 없는 환경에서는 건너뜁니다.
 검사합니다. actionlint 바이너리는 체크섬을 확인한 뒤 실행합니다. 모든 Actions는 태그가 아니라
 커밋 SHA로 고정해, 태그를 옮기는 공급망 공격이 CI에 들어오지 못하게 합니다. 고정한 SHA는
 Dependabot(`.github/dependabot.yml`)이 매주 월요일 github-actions 업데이트 PR로 올립니다. Python
-의존성은 Dependabot 대상이 아니고 `app/requirements.lock`을 직접 갱신합니다(§19). `main`은
-"Lint, type-check & test"와 "CDK synth (validate infra)"를 필수 검사로 둔 브랜치 보호가 걸려 있어
-PR로만 바뀝니다.
+의존성은 Dependabot 대상이 아니고 `make lock`으로 직접 갱신합니다(§19). `main`은 브랜치 보호가
+걸려 있어 PR로만 바뀌고, 필수 검사 목록은 [`operations.md`](./operations.md)에 있습니다.
 
 ---
 
@@ -2070,41 +2092,8 @@ PR로만 바뀝니다.
 
 ## 22. 운영 런북
 
-- **배포:** 변경을 커밋한 트리에서 `CONFIG_FILE_SUFFIX=<stage> cdk deploy
-  Newsletter<Stage>Stack --profile <profile>`로 배포합니다. 합성 로그에 `Uncommitted changes under
-  app/` 경고가 보이면 멈추고 커밋부터 합니다. 배포 뒤 첫 실행의 `RUN_SUMMARY`에서 `build.BUILD_COMMIT`이
-  배포한 커밋과 같은지 확인하세요.
-- **온디맨드 실행 트리거:** `python -m app.run_batch --end-date YYYY-MM-DD
-  --language ko --recipients you@example.com`(Batch), 또는 로컬에서
-  `python -m app.main ...`.
-- "No posts found"가 뜰 때: 크롤 헬스 알림이나 로그에서 `FAILED` 소스를 확인하세요. 날짜
-  윈도우(`days_back`)가 최신 글을 포함하는지도 확인합니다.
-- 특정 소스가 안 보일 때: 헬스 리포트에서 `FAILED`(페치 오류/안티봇)인지 `EMPTY`인지
-  찾고, `EMPTY`면 **후보 개수**를 보세요(§7). `offered 14 item(s)`이면 그 블로그가
-  이번 주에 글을 안 쓴 것이니 할 일이 없습니다. `offered 0 items — LIKELY BROKEN`이면
-  피드가 이전했거나 스크레이퍼 셀렉터가 깨진 것입니다. RSS 소스는 설정 URL을 갱신하고,
-  스크레이퍼 소스는 `ITEM_SELECTOR`와 `_parse_item`의 셀렉터를 실제 페이지와 맞추세요.
-- **"Sources offering nothing" 알림이 왔을 때:** 위와 같습니다. 알림 본문의
-  "Check these"에 확인할 URL이 들어 있습니다. 스크레이퍼 소스라면 해당 사이트를 브라우저로
-  열어 마크업이 바뀌었는지 보고, `tests/fixtures/scrapers/`의 fixture를 새 마크업으로 갱신한
-  뒤 스크레이퍼를 맞추는 것이 이 프로젝트의 순서입니다. 사이트가 RSS를 내놓았다면 스크레이퍼를
-  지우고 피드로 옮기는 편이 낫습니다(§6).
-- **일부러 같은 호를 다시 보내야 할 때:** 두 가지 길이 있습니다. 특정 주소로만 보내려면
-  `--recipients you@example.com`을 씁니다. 지정 발송은 원장을 읽지도 쓰지도 않으므로 몇 번이든
-  됩니다. **목록 전체에** 다시 보내려면 그 호의 원장을 지워야 합니다:
-  `aws s3 rm s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-<lang>.json`.
-  런타임 역할에는 `s3:DeleteObject`가 없으므로(앱은 객체를 지우지 않습니다) 운영자
-  자격증명으로 지우세요. 지우지 않고 목록 발송을 다시 돌리면 전원이 건너뛰어지고
-  "이미 다 받았다"는 로그만 남습니다.
-- **같은 호를 두 번 받았을 때:** 전달 원장이 동작하지 않은 것입니다(§16). 로그에서
-  `Could not update the delivery ledger`를 찾아 S3 쓰기 실패를 확인하고,
-  `s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-<lang>.json`이
-  존재하는지 보세요. 원장은 **fail open**이라 못 읽으면 전원에게 보냅니다.
-- 요약이 비거나 너무 짧을 때: 콘텐츠 게이트가 이를 막아 주지만, 충실한 글까지 제외된다면
-  임계값을 내리기 전에 본문 추출부터 확인하세요(§11). 그다음에
-  `scraping.min_content_length`를 조정합니다.
-- **이메일이 안 갈 때:** SES 아이덴티티·검증 상태와 발신자 주소를 확인하세요. 실패 알림에서
-  구체적인 오류를 볼 수 있습니다. 알림 종류별 의미는 [SNS 알림](#sns-알림)에 있습니다.
+배포, 알람별 대응, 재발송, 의존성 갱신 같은 운영 절차는 [`operations.md`](./operations.md)에
+있습니다. 알림의 종류와 발동 조건은 이 문서의 [SNS 알림](#sns-알림)이 정본입니다.
 
 ---
 
@@ -2118,7 +2107,7 @@ PR로만 바뀝니다.
   캐시 지점을 보내지 않고, Bedrock이 프롬프트를 자동으로 캐시해 그 양을 `cache_write`로 보고합니다.
   실제 필터 프롬프트에서는 같은 글을 다시 채점할 때만 읽혔고, 루브릭이 같아도 글 본문이 다르면
   읽지 못했습니다. 캐시 지점을 넣은 요청도 암묵적 캐시와 읽힌 양이 같았습니다(측정 기록은
-  CHANGELOG). 그래서 캐시 지점을 넣거나 필터 프롬프트의 배치를 바꿔도 비용은 줄지 않습니다. Cost Explorer에는 이 모델의 일반 입력 사용 유형이 따로 없고 입력 전부가 cache-write로
+  `decisions.md`). 그래서 캐시 지점을 넣거나 필터 프롬프트의 배치를 바꿔도 비용은 줄지 않습니다. Cost Explorer에는 이 모델의 일반 입력 사용 유형이 따로 없고 입력 전부가 cache-write로
   잡히므로, 이 값은 입력 단가 그대로로 봅니다(추정).
 - **요약 단계의 프롬프트 캐싱은 꺼져 있습니다.** 요약 배치는 동시성보다 작아 모든 호출이 냉
   캐시에서 출발하고 주간 실행은 캐시 수명을 넘습니다. 적중이 가능할 때만 켜지므로(§9) 쓰기
@@ -2175,4 +2164,4 @@ PR로만 바뀝니다.
 ---
 
 *이 문서는 코드와 함께 관리합니다. 동작을 바꿀 때는 같은 변경 안에서 관련 섹션도 함께
-갱신하고, 결정의 경위나 측정 기록은 `docs/CHANGELOG.md`에 남겨 주세요.*
+갱신하고, 결정의 경위나 측정 기록은 `docs/decisions.md`에 남겨 주세요.*

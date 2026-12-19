@@ -95,7 +95,7 @@ class LanguageModelInfo(BaseModel):
     # field, so leaving the field out is NOT how thinking is turned off. True for
     # the whole Claude 5 generation (Sonnet 5 and Opus 5 included); False for 4.x,
     # where omission still means "no thinking" even on the adaptive-only Opus
-    # 4.7/4.8. Measured against Bedrock on 2026-10-10 (see docs/CHANGELOG.md).
+    # 4.7/4.8. Measured against Bedrock on 2026-10-10 (see docs/decisions.md).
     thinks_when_omitted: bool = False
     # What turns thinking off on a ``thinks_when_omitted`` model, because it is
     # not the same everywhere: Sonnet 5, Opus 5 and Haiku 5.5 take

@@ -1,7 +1,8 @@
-# 변경 이력
+# 결정 기록
 
 `docs/design.md`는 코드가 지금 어떻게 동작하는지를 설명합니다. 이 문서는 그 규칙들이 어떤
-사고와 측정에서 나왔는지를 주제별로 모아 둔 기록입니다. 날짜는 원래 기록에 적혀 있던 실행일이나
+사고와 측정에서 나왔는지를 주제별로 모아 둔 기록입니다. 릴리스 단위의 변경 목록은 루트의
+`CHANGELOG.md`에 있습니다. 날짜는 원래 기록에 적혀 있던 실행일이나
 측정일이고, 날짜가 없는 항목은 기록에 날짜가 남아 있지 않은 변경입니다. 같은 주제 안에서는
 대체로 오래된 것부터 적었습니다.
 
@@ -840,6 +841,12 @@
   `LANGCHAIN_ENDPOINT`는 더 넣지 않습니다.
 - **2026-11-01** 쓰지 않던 Lambda 경로(`Dockerfile-lambda`, `config-ci.yaml`, `lambda_or_batch`,
   Lambda 함수·IAM·오류 경보)를 지웠습니다. CI synth는 `config-ci-batch.yaml` 한 단계가 됐습니다.
+- **2026-12-19** 경보 넷을 더했습니다. 형제 저장소에는 있고 여기에는 없던 것들입니다. 실행 누락
+  경보(`RUN_SUMMARY` 메트릭 필터, 7일 창, 데이터 없음은 위반)는 스케줄이 꺼졌거나 잡이 시작되지 않은
+  주를 잡습니다. 기존 경보는 실패만 잡았고 "아무 일도 없음"은 조용했습니다. FAILED 규칙의
+  `FailedInvocations` 경보, TLS 전용 토픽 정책, 그리고 설정한 스테이지에만 만드는 `Project` 태그
+  기준 월 예산과 비용 이상 탐지(omnisummary와 같은 구성)입니다. 토픽 정책은 EventBridge 허용 문
+  하나뿐이어서 CloudWatch 경보의 발행을 명시적으로 허용했습니다.
 
 ## 컨테이너와 의존성
 
@@ -854,7 +861,7 @@
   `delivery.py`·`alerts.py`로 나왔습니다. 그전에는 규칙 하나를 시험하려 해도 boto3·requests·
   LangChain을 함께 임포트해야 했고, 발송과 알림 테스트는 `main`의 모듈 속성을 패치해 AWS 호출을
   막았습니다. 서비스는 이제 `ChatModelProvider`·`ObjectStore`·`Mailer`·`AlarmPublisher` 같은
-  포트를 받고, `main.py`가 어댑터를 만들어 넘깁니다. 의존 방향은 `tests/test_architecture.py`가
+  포트를 받고, `main.py`가 어댑터를 만들어 넘깁니다. 의존 방향은 당시 `tests/test_architecture.py`가
   임포트를 읽어 고정합니다. 동작은 바꾸지 않았고, 발송되는 호와 S3 키·원장을 고정한 스냅샷
   테스트(`tests/test_golden_output.py`)가 단계마다 그대로 통과했습니다. `Post.from_entry`는 글
   페이지를 받아 올 수 있어서 `feeds.post_from_entry`가 됐고, 로그 디렉터리는 `logger.py` 위치에서
@@ -885,6 +892,16 @@
 - **2026-12-17** LangSmith 키를 트레이싱이 켜져 있을 때만 SSM에서 읽습니다. prod는 트레이싱이 꺼져
   있는데도 매 실행 키를 환경 변수에 올리고 있었습니다. 로그의 `--recipients` 목록과 원장·수신 거부
   건너뜀 로그의 주소는 `a***@domain`으로 가립니다.
+- **2026-12-19** pip을 uv로 바꿨습니다. 같은 의존성 범위를 `pyproject.toml`, `requirements.txt`,
+  `app/requirements.txt` 세 곳에 손으로 적고 있었고, 락은 실제 런타임(Ubuntu 24.04)이 아닌 Lambda
+  Python 이미지에서 손으로 재생성했습니다. 이제 범위는 `pyproject.toml` 한 곳, 고정은 `uv.lock`이고,
+  빌드 컨텍스트가 `app/`이라 이미지는 그 해시 포함 내보내기를 설치합니다. 첫 `uv.lock`은 기존 락의
+  핀을 제약으로 걸어 해석해 런타임 집합이 한 버전도 바뀌지 않았습니다(Windows 전용 마커 패키지
+  3개만 늘었고 Linux에는 설치되지 않습니다). 같은 스택을 쓰는 omnisummary·alpha-scout와 같은
+  방식입니다. `app/`을 컨텍스트로 둔 채 내보내기를 커밋한 것은, 컨텍스트를 루트로 바꾸면 CDK 자산
+  해시와 제외 목록이 같이 바뀌기 때문입니다.
+- **2026-12-19** 루트 `.dockerignore`를 지웠습니다. 빌드 컨텍스트가 `app/`이라 한 번도 적용된 적이
+  없었고, 제외 목록은 `IMAGE_ASSET_EXCLUDES`에 있습니다.
 
 ## 테스트와 CI
 
@@ -908,6 +925,16 @@
   개수 검사와 `tests/test_dependency_lock.py`의 락 존재·크기 검사도 지웠습니다. 문서에서 금방
   낡는 수치(테스트 개수, 커버리지 비율, 의존성 개수)를 아예 적지 않기로 했습니다. 이 도구들이
   생긴 계기는 README 두 개가 락이 65개로 줄어든 뒤에도 몇 주 동안 71개라고 적고 있었던 일입니다.
+- **2026-12-19** 계층 규칙을 직접 짠 AST 테스트(`tests/test_architecture.py`)에서 import-linter
+  계약으로 옮겼습니다. 형제 저장소 셋(omnisummary, scholar-lens, alpha-scout)이 모두 import-linter를
+  쓰고, 간접 임포트까지 셉니다. 계약에 일부러 위반하는 임시 파일을 넣어 두 계약이 깨지는 것을
+  확인했습니다. 검사 명령은 `Makefile` 한 곳에 두고 CI가 그것을 부르며, pre-commit(ruff, 임포트
+  계약, 잠금 파일, gitleaks)을 더했습니다. 커버리지 기준은 CI 인자에서 `pyproject.toml`로 옮기고
+  실측 95%에 맞춰 94로 올렸습니다.
+- **2026-12-19** CI에 Docker 빌드와 임포트 검사, 전체 이력 gitleaks 검사를 더했습니다. synth는
+  이미지 자산을 빌드하지 않아, 깨진 Dockerfile이나 잠금 파일은 `cdk deploy` 때에야 드러났습니다.
+- **2026-12-19** 모듈마다 `logging.getLogger(__name__)` 로거를 씁니다. 공용 `logger` 객체 하나를
+  18개 모듈이 임포트했고, 로그 줄에는 어느 모듈인지가 남지 않았습니다.
 
 ## 문서
 

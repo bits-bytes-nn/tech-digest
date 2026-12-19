@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🤖 Weekly AI Tech Blog Digest
+# Weekly AI Tech Blog Digest
 
 **An automated newsletter that curates, filters, summarizes, and emails the week's best AI/ML engineering posts.**
 
@@ -11,7 +11,7 @@ Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrat
 ![AWS CDK](https://img.shields.io/badge/IaC-AWS%20CDK-orange)
 ![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock-green)
 
-🇰🇷 [한국어 README](./README.ko.md)
+[한국어 README](./README.ko.md) · [Operations guide (Korean)](./docs/operations.md) · [Design doc (Korean)](./docs/design.md)
 
 ![Newsletter Preview](./app/assets/newsletter.png)
 
@@ -19,7 +19,7 @@ Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrat
 
 ---
 
-## ✨ Features
+## Features
 
 - **AI-powered curation**. On Amazon Bedrock, GPT-6.2 Sol scores each post for
   relevance and Claude writes a structured, multi-section summary.
@@ -50,16 +50,16 @@ Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrat
   one scores the *filter* (does the right article get picked?) and one scores the
   *output* (is the write-up any good?). Every output check is deterministic and
   maps onto a specific prompt rule, so a low score says which instruction to fix.
-- **Reproducible builds**. base images pinned by digest *and* every Python
-  dependency, transitive ones included, pinned in `app/requirements.lock`, which CI applies as a
-  constraints file so the suite tests exactly what the image ships.
+- **Reproducible builds**. base images pinned by digest, and every Python
+  dependency, transitive ones included, pinned by `uv.lock`: CI and the image
+  install the same hashed set, so the suite tests exactly what ships.
 - **Attributable cost**. on-demand Bedrock carries no taggable resource, so the
   pipeline invokes through tagged application inference profiles and logs token
   usage per pipeline stage.
 
 ---
 
-## 📐 Documentation
+## How it works
 
 **AWS architecture** — infrastructure & data flow:
 
@@ -71,7 +71,7 @@ Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrat
 
 ---
 
-## 🏗️ Architecture
+## Architecture
 
 ### Core components
 
@@ -79,7 +79,7 @@ The code under `app/` has three layers: `domain/` holds the rules with no I/O,
 `application/` the services written against the interfaces in
 `application/ports.py`, and `adapters/` the code that talks to Bedrock, AWS, the
 web and the templates. Dependencies point inward, `main.py` wires the layers
-together, and `tests/test_architecture.py` checks the rule
+together, and import-linter contracts (`make imports`) check the rule
 ([design.md §3](./docs/design.md#3-저장소-구조)).
 
 | Module | Responsibility |
@@ -115,7 +115,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 - **Language / IaC:** Python 3.12+, AWS CDK, Docker
 - **AI:** Amazon Bedrock, LangChain
@@ -124,7 +124,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 ---
 
-## 📋 Configuration
+## Configuration
 
 Copy `app/configs/config-template.yaml` to `app/configs/config-{stage}.yaml` (e.g.
 `config-dev.yaml`) and fill in `s3_bucket_name` and `sender`; the template documents every
@@ -167,7 +167,7 @@ newsletter:
 
 ---
 
-## 🚀 Usage
+## Usage
 
 ### Deploy infrastructure
 
@@ -176,9 +176,9 @@ newsletter:
 # `cdk deploy` deploys it to the account --profile reaches.
 # For LangSmith tracing, set resources.langchain_tracing and put the key yourself
 # as the SSM SecureString /<project>/<stage>/langchain-api-key.
-CONFIG_FILE_SUFFIX=dev cdk deploy NewsletterDevStack --profile <aws-profile>
-CONFIG_FILE_SUFFIX=prod cdk deploy NewsletterProdStack --profile <aws-profile>
-python scripts/put_inference_profiles.py --stage dev   # once per account/stage
+CONFIG_FILE_SUFFIX=dev npx aws-cdk@2.1139.0 deploy NewsletterDevStack --profile <aws-profile>
+CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 deploy NewsletterProdStack --profile <aws-profile>
+uv run python scripts/put_inference_profiles.py --stage dev   # once per account/stage
 # --all-models: a profile for every registry model, so a model switch is tagged at once
 ```
 
@@ -199,68 +199,75 @@ See [design.md §8](./docs/design.md#8-bedrock-모델-팩토리-appadaptersbedro
 ### Run locally
 
 ```bash
-# Install runtime dependencies
-pip install -r requirements.txt
+# Install the locked environment (uv; dev tools and the CDK included)
+make install
 
 # Configure environment
 cp .env.template .env        # then edit .env
 
 # Generate and send a digest for a given week
-python -m app.main --end-date 2026-06-03 --recipients you@example.com
+uv run python -m app.main --end-date 2026-06-03 --recipients you@example.com
 
 # Or submit it as a Batch job
-python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@example.com
+uv run python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@example.com
 ```
 
 `--recipients` sends only to the addresses given and neither reads nor writes the
 delivery ledger. If none of them is a valid address, `run_batch.py` exits with an
 error rather than falling back to the full recipients list.
 
-### Test & quality gates
+## Development
 
 ```bash
-# Install dev tooling (ruff, mypy, pytest), pinned to the lock like CI
-pip install -r requirements.txt -c app/requirements.lock
-pip install -e ".[dev]" -c app/requirements.lock
-
-# Lint, format-check, type-check, and test
-ruff check .
-ruff format --check .
-mypy app scripts             # the package (main.py / run_batch.py included) and the tools
-pytest                       # fast, offline unit/integration suite
+make install                 # uv sync --frozen --extra dev, plus the pre-commit hooks
+make check                   # the CI gate: lock files, ruff, mypy, import contracts,
+                             # the offline test suite with coverage, the filter eval dry run
+make lock                    # after editing dependencies in pyproject.toml
 
 # Output-quality rubric over a generated run: deterministic, offline and free
 # (--regenerate makes Bedrock calls). Each dimension maps onto one prompt rule;
 # dimensions and scoring are in design.md §10. --compare diffs two runs.
-python scripts/eval_summary_quality.py --date 2026-08-19
-python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
+uv run python scripts/eval_summary_quality.py --date 2026-08-19
+uv run python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
 
 # A/B a prompt edit on identical input: re-summarize a past run's stored articles
 # with the current prompt and diff the rubric. COSTS MONEY (one call per article).
-python scripts/eval_summary_quality.py --regenerate 2026-08-19
+uv run python scripts/eval_summary_quality.py --regenerate 2026-08-19
 
 # Filter eval set: a free dry run (CI runs it), or live with a gate of on-anchor
-# >= 99%, min_score decision >= 90% and included-topic recall >= 75% (COSTS MONEY).
+# 99%, min_score decision >= 90% and included-topic recall >= 75% (COSTS MONEY).
 # --model scores with another filter model, to compare candidates on the same set.
-python scripts/eval_filtering.py --eval-set amazon
-python scripts/eval_filtering.py --eval-set amazon --live --stage prod
+uv run python scripts/eval_filtering.py --eval-set amazon
+uv run python scripts/eval_filtering.py --eval-set amazon --live --stage prod
 
 # Judge a filter-rubric edit on real candidates, without labels: freeze recent
 # weeks' candidates, score them before and after the edit (COSTS MONEY), and list
 # the posts whose line-up changed. The full recipe is in the script's docstring.
-python scripts/replay_filter.py collect --stage prod --weeks 6
-python scripts/replay_filter.py score --stage prod --label before   # then edit
-python scripts/replay_filter.py score --stage prod --label after
-python scripts/replay_filter.py compare --stage prod before after
+uv run python scripts/replay_filter.py collect --stage prod --weeks 6
+uv run python scripts/replay_filter.py score --stage prod --label before   # then edit
+uv run python scripts/replay_filter.py score --stage prod --label after
+uv run python scripts/replay_filter.py compare --stage prod before after
 ```
 
-CI runs the dependency audit, the lint, format, type and test gates, a dry run of the
-filtering eval and `cdk synth` on pushes to `main`, on every pull request and weekly
+Dependencies are declared once, in `pyproject.toml`; `uv.lock` pins them and
+`app/requirements.lock` is its hashed export for the image. CI runs `make check`, a
+dependency audit, `cdk synth`, a Docker build with an offline import check and a
+gitleaks scan on pushes to `main`, on every pull request and weekly
 ([`ci.yml`](./.github/workflows/ci.yml)); `workflow-lint.yml` runs actionlint.
 The output-quality rubric needs a generated run, so it is run by hand.
 
 ---
 
-## 📄 License
+## Documentation
+
+- [docs/design.md](./docs/design.md): how each part works and why (Korean).
+- [docs/operations.md](./docs/operations.md): deploy, alarms and runbook (Korean).
+- [docs/decisions.md](./docs/decisions.md): the incidents and measurements behind the rules (Korean).
+- [CHANGELOG.md](./CHANGELOG.md): notable changes, newest first.
+- [AGENTS.md](./AGENTS.md): working rules for this repository.
+
+---
+
+## License
 
 MIT

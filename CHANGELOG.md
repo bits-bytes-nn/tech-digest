@@ -1,0 +1,32 @@
+# Changelog
+
+Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
+The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
+
+- 2026-12-19: tooling and operations aligned with the sibling repositories.
+  - Dependencies are declared once, in `pyproject.toml`, and pinned by `uv.lock`; the image installs
+    its hashed export `app/requirements.lock`. `requirements.txt` and `app/requirements.txt` are gone.
+    The runtime set did not change.
+  - The layer rule is enforced by import-linter contracts (`make imports`) instead of a custom AST
+    test. `Makefile` holds the gate CI runs (`make check`); pre-commit runs its fast part plus gitleaks.
+  - CI adds a Docker build with an offline import check and a full-history gitleaks scan; the
+    dependency audit runs on the installed locked set.
+  - New alarms: no finished run in 7 days, a FAILED-job notice EventBridge could not deliver; the SNS
+    topic accepts TLS only. `resources.monthly_budget_usd` adds a monthly budget and a cost anomaly
+    monitor on the `Project` tag.
+  - Each module logs through `logging.getLogger(__name__)`; log lines name the module.
+  - Docs: `docs/CHANGELOG.md` is now `docs/decisions.md`, the runbook moved to `docs/operations.md`,
+    README headings are plain and gain Development and Documentation sections, and `AGENTS.md`
+    states the working rules.
+- 2026-12-17: the filter runs on GPT-6.2 Sol (from GPT-6.1 Sol): equal on the labelled sets, fewer
+  re-score flips and fewer output tokens on a prod replay. Claude Fable 5.2, GPT-6.2 Sol/Astra and
+  GPT-6.3 Astra are registered; `put_inference_profiles.py --all-models` creates a tagged profile per
+  registry model.
+- 2026-12-17: editorial ranking breaks (score, impact) ties that exceed the remaining slots; a
+  checklist review pass rewrites summaries that break the prompt's rules; launch-event keynote posts
+  count as launches; CI audits dependencies weekly; run logs carry the build commit and config hash.
+- 2026-11-15: score ties break by impact and an issue carries at most one post per product; quiet
+  feeds log at INFO and the AWS ML blog is read through its post-type feeds.
+- 2026-11-01: the code is split into `domain`, `application` and `adapters` behind ports, with one
+  `app` import root; the Lambda deployment path is gone; email gains a plain-text part and an
+  Outlook-safe layout; over-long summaries are shortened once; a run that reached nobody alerts.

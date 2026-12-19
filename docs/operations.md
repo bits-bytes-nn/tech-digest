@@ -1,0 +1,118 @@
+# Tech Digest 운영 가이드
+
+배포하고, 알람에 대응하고, 같은 호를 다시 보내고, 의존성을 갱신하는 절차입니다. 각 부분이 왜 그렇게
+동작하는지는 [`design.md`](./design.md), 규칙이 나온 사고와 측정은 [`decisions.md`](./decisions.md)에
+있습니다.
+
+## 환경
+
+- 계정의 앱 리전은 `ap-northeast-2`(Batch, 로그, S3, SES, SNS), Bedrock 호출은 `us-west-2`입니다.
+  로그 그룹은 `/aws/batch/tech-digest-<stage>-newsletter`입니다.
+- 로컬 환경은 `make install`(uv, 잠금 파일 그대로)로 만듭니다. CDK CLI는 `Makefile`의
+  `CDK_VERSION`으로 고정해 `npx aws-cdk@<버전>`으로 실행합니다.
+- stage 설정(`app/configs/config-<stage>.yaml`)은 gitignore 대상이고 이미지에 구워집니다. 로컬에서
+  고친 설정이 그대로 배포됩니다.
+
+## 배포
+
+1. 변경을 커밋합니다. 합성 로그에 `Uncommitted changes under app/` 경고가 보이면 멈추고 커밋부터
+   합니다.
+2. 바뀌는 내용을 먼저 봅니다. 읽기 전용 변경 세트로 교체 여부까지 보여 줍니다.
+
+   ```bash
+   CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 diff NewsletterProdStack --profile <profile>
+   ```
+
+3. 배포합니다. dev 스택이 VPC와 NAT를 소유하고 prod가 그것을 쓰므로, dev의 VPC를 바꾸는 변경은
+   prod를 끊습니다.
+
+   ```bash
+   CONFIG_FILE_SUFFIX=dev npx aws-cdk@2.1139.0 deploy NewsletterDevStack --profile <profile>
+   CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 deploy NewsletterProdStack --profile <profile>
+   ```
+
+4. 기본 모델을 바꿨다면 비용 귀속용 프로파일을 만듭니다(`--all-models`는 레지스트리의 모든 모델).
+
+   ```bash
+   uv run python scripts/put_inference_profiles.py --stage prod
+   ```
+
+5. 자기 주소로 시험 발송해 확인합니다. prod에서는 이미 나간 호가 아닌 날짜를 씁니다. 업로드가
+   `newsletters/newsletter-prod-<date>-ko.html`(구독자가 받은 호의 보관본)을 덮어쓰기 때문입니다.
+   `RUN_SUMMARY`의 `build.BUILD_COMMIT`이 배포한 커밋과 같은지 봅니다. IAM을 바꿨다면 시험 발송까지
+   마쳐야 끝난 것입니다.
+
+   ```bash
+   uv run python -m app.run_batch --end-date <날짜> --language ko --recipients you@example.com
+   ```
+
+### 실행 누락 경보를 처음 만들 때
+
+`<project>-<stage>-missing-run`은 지난 7일에 끝난 실행이 없으면 울리고, 데이터가 없으면 위반으로
+봅니다. 메트릭 필터는 만들어진 뒤의 로그만 세므로, 경보를 처음 배포하면 다음 정기 실행까지 경보
+상태가 됩니다. 그 주에 이미 실행이 끝났다면 배포 직후 데이터 하나를 넣어 둡니다.
+
+```bash
+aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
+  --namespace tech-digest-<stage> --metric-name RunsCompleted --value 1
+```
+
+## 알람과 대응
+
+앱 알림(`Crawl Health`, `Empty Digest`, `Model Failures`, `Newsletter Clipped`, `No Recipients`,
+`Newsletter Delivery`)의 발동 조건은 [design.md의 SNS 알림](./design.md#sns-알림)이 정본입니다. 모두
+같은 SNS 토픽으로 오고, 정상 실행에서는 아무 알림도 오지 않습니다.
+
+| 경보 | 뜻 | 확인할 것 |
+| --- | --- | --- |
+| Batch `FAILED` 이벤트 | 잡이 실패했거나 RUNNABLE 한도를 넘겨 취소됨 | 로그 그룹의 마지막 스트림, 잡의 `statusReason`. 종료 코드 1은 앱이 이미 실패 알림을 보낸 실패라 재시도하지 않습니다 |
+| `...-batch-job-failed-undelivered` | FAILED 알림을 SNS로 배달하지 못함 | 토픽 정책(EventBridge 허용 문)과 토픽 존재 여부, 그리고 Batch 콘솔에서 실패한 잡 |
+| `...-schedule-dlq` | 예약 호출이 대상에 배달되지 못해 데드레터 큐로 감 | 큐의 메시지 본문(오류 사유), 잡 큐·정의가 살아 있는지. 그 주 호는 수동으로 실행합니다 |
+| `...-missing-run` | 지난 7일에 끝난 실행이 없음 | 스케줄 규칙이 켜져 있는지, 잡이 제출됐는지, RUNNABLE에 머물러 있는지 |
+| 예산 메일(`tech-digest-monthly`) | `Project` 태그 비용이 월 예산의 80%를 넘었거나 예측이 100%를 넘음 | Cost Explorer에서 `Project` 태그로 서비스별 비용 |
+| 비용 이상 메일 | 하루 예산치 이상의 이상 비용 | 같은 방법으로 원인 서비스와 사용 유형 |
+
+### 소스와 내용
+
+- "No posts found"가 뜰 때: 크롤 헬스 알림이나 로그에서 `FAILED` 소스를 확인하세요. 날짜
+  윈도우(`days_back`)가 최신 글을 포함하는지도 확인합니다.
+- 특정 소스가 안 보일 때: 헬스 리포트에서 `FAILED`(페치 오류/안티봇)인지 `EMPTY`인지 찾고,
+  `EMPTY`면 **후보 개수**를 보세요([design.md §7](./design.md#7-크롤러-헬스-추적)). `offered 14
+  item(s)`이면 그 블로그가 이번 주에 글을 안 쓴 것이니 할 일이 없습니다. `offered 0 items — LIKELY
+  BROKEN`이면 피드가 이전했거나 스크레이퍼 셀렉터가 깨진 것입니다. RSS 소스는 설정 URL을 갱신하고,
+  스크레이퍼 소스는 `ITEM_SELECTOR`와 `_parse_item`의 셀렉터를 실제 페이지와 맞추세요.
+- **"Sources offering nothing" 알림이 왔을 때:** 위와 같습니다. 알림 본문의 "Check these"에 확인할
+  URL이 들어 있습니다. 스크레이퍼 소스라면 해당 사이트를 브라우저로 열어 마크업이 바뀌었는지 보고,
+  `tests/fixtures/scrapers/`의 fixture를 새 마크업으로 갱신한 뒤 스크레이퍼를 맞추는 것이 이
+  프로젝트의 순서입니다. 사이트가 RSS를 내놓았다면 스크레이퍼를 지우고 피드로 옮기는 편이 낫습니다.
+- 요약이 비거나 너무 짧을 때: 콘텐츠 게이트가 이를 막아 주지만, 충실한 글까지 제외된다면 임계값을
+  내리기 전에 본문 추출부터 확인하세요. 그다음에 `scraping.min_content_length`를 조정합니다.
+
+### 발송
+
+- **일부러 같은 호를 다시 보내야 할 때:** 특정 주소로만 보내려면 `--recipients you@example.com`을
+  씁니다. 지정 발송은 원장을 읽지도 쓰지도 않으므로 몇 번이든 됩니다. **목록 전체에** 다시 보내려면
+  그 호의 원장을 지워야 합니다:
+  `aws s3 rm s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-<lang>.json`. 런타임 역할에는
+  `s3:DeleteObject`가 없으므로 운영자 자격 증명으로 지우세요. 지우지 않고 목록 발송을 다시 돌리면
+  전원이 건너뛰어지고 "이미 다 받았다"는 로그만 남습니다.
+- **같은 호를 두 번 받았을 때:** 전달 원장이 동작하지 않은 것입니다. 로그에서
+  `Could not update the delivery ledger`를 찾아 S3 쓰기 실패를 확인하고, 원장 객체가 존재하는지
+  보세요. 원장은 **fail open**이라 못 읽으면 전원에게 보냅니다.
+- **이메일이 안 갈 때:** SES 아이덴티티·검증 상태와 발신자 주소를 확인하세요. 실패 알림에서
+  구체적인 오류를 볼 수 있습니다.
+
+## 의존성 갱신
+
+1. `pyproject.toml`의 범위를 고칩니다. 범위를 선언하는 곳은 여기 하나뿐입니다.
+2. `make lock`으로 `uv.lock`과 이미지용 내보내기(`app/requirements.lock`)를 함께 갱신합니다.
+3. `make check`를 돌리고, 이미지가 바뀌었으면 PR의 Docker 잡이 빌드와 임포트 검사를 통과하는지
+   봅니다.
+4. 의존성 감사가 고친 릴리스 없는 권고로 실패하면 `ci.yml`에 그 id를 이유와 함께 제외하고, 고친
+   버전이 나오면 제외를 지웁니다.
+
+## 저장소 규칙
+
+- `main`은 브랜치 보호가 걸려 있습니다. PR이 필요하고, 필수 검사는 "Lint, type-check & test"와
+  "CDK synth (validate infra)"이며(엄격 모드), 관리자에게도 적용됩니다. PR은 리베이스 머지합니다.
+- 시험 발송은 자기 주소로만 합니다(`--recipients`). 목록 발송은 정기 실행만 합니다.

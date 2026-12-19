@@ -19,7 +19,10 @@ DOCS = [
     REPO / "README.md",
     REPO / "README.ko.md",
     REPO / "docs" / "design.md",
-    REPO / "docs" / "CHANGELOG.md",
+    REPO / "docs" / "decisions.md",
+    REPO / "docs" / "operations.md",
+    REPO / "CHANGELOG.md",
+    REPO / "AGENTS.md",
 ]
 
 
