@@ -573,3 +573,31 @@ class TestMarkdownFailureStillSanitizes:
         assert "<img" not in html
         # Escaped text may still spell the attribute name; it must not be markup.
         assert not re.search(r"<[^>]*onerror", html)
+
+
+class TestEntryPointsLogUnderTheAppLogger:
+    """`python -m app.main` names the module "__main__": a logger made from
+    __name__ there is not a child of the configured "app" logger, and every INFO
+    line it writes (RUN_STARTED, which the missing-run alarm counts, included)
+    is dropped. The unit tests import the module as app.main, so they would not
+    see it."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            p
+            for p in (Path(__file__).resolve().parent.parent / "app").rglob("*.py")
+            if 'if __name__ == "__main__"' in p.read_text(encoding="utf-8")
+        ],
+        ids=lambda p: p.name,
+    )
+    def test_a_runnable_module_names_its_logger(self, path):
+        source = path.read_text(encoding="utf-8")
+        assert "getLogger(__name__)" not in source
+        module = ".".join(path.relative_to(path.parents[1]).with_suffix("").parts)
+        assert f'logging.getLogger("{module}")' in source
+
+    def test_the_named_logger_reaches_the_app_handlers(self):
+        import app.main
+
+        assert app.main.logger.parent is logging.getLogger("app")
