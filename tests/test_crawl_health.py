@@ -284,6 +284,30 @@ class TestCandidatesComeFromTheFetchers:
         assert scraper.fetch(*self.WINDOW) == []
         assert scraper.candidates == expected
 
+    def test_a_page_whose_every_in_window_card_fails_is_a_broken_source(
+        self, monkeypatch
+    ):
+        html = (
+            '<ul><li class="post-list__item"><p class="grid-post__date">'
+            "August 3, 2026</p>"
+            '<a class="grid-post__link" href="/blog/engineering/x">A Post</a>'
+            "</li></ul>"
+        )
+        scraper = self._bound(
+            monkeypatch,
+            fp.LinkedInBlogScraper(
+                page_url="https://www.linkedin.com/blog/engineering"
+            ),
+            html,
+        )
+
+        def boom(entry):
+            raise ValueError("unreadable card")
+
+        monkeypatch.setattr(fp, "post_from_entry", boom)
+        with pytest.raises(fp.SourceFetchError):
+            scraper.fetch(*self.WINDOW)
+
     def test_a_page_whose_cards_stopped_matching_offers_nothing(self, monkeypatch):
         scraper = self._bound(
             monkeypatch,

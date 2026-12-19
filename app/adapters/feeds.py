@@ -367,6 +367,7 @@ class GenericPageScraper:
         # matches this site, which is indistinguishable from "no posts this
         # week" without this count (see ``_parse_date``).
         self._dated = 0
+        failed = 0
         for item in items:
             try:
                 if not (entry_data := self._parse_item(item)):
@@ -376,13 +377,27 @@ class GenericPageScraper:
                     published_value if isinstance(published_value, str) else ""
                 )
                 pub_date = self._parse_date(published_str)
-                if pub_date is not None and is_date_in_range(
+                if pub_date is None or not is_date_in_range(
                     pub_date, start_date, end_date
                 ):
-                    posts.append(post_from_entry(entry_data))
+                    continue
             except Exception as e:
                 logger.error("Error processing item from %s: %s", self.page_url, e)
+                continue
+            # Counted only in the window, like RssFetcher: a broken card from an
+            # older week must not turn a quiet week into a FAILED source.
+            try:
+                posts.append(post_from_entry(entry_data))
+            except Exception as e:
+                failed += 1
+                logger.error("Error processing item from %s: %s", self.page_url, e)
         self.candidates = self._dated
+        # The same rule as RssFetcher: in-window items existed and every one
+        # failed, so the source is broken, not quiet, and must not read as EMPTY.
+        if failed and not posts:
+            raise SourceFetchError(
+                f"All {failed} in-window items of '{self.page_url}' failed to parse"
+            )
         return posts
 
     def _parse_item(self, item: Tag) -> feedparser.FeedParserDict | None:

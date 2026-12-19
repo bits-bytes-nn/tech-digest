@@ -106,7 +106,7 @@ class Scraping(BaseModelWithDefaults):
     #
     # KNOWN BIAS: character counting under-counts information density for CJK
     # languages (Korean/Chinese/Japanese express the same content in far fewer
-    # characters than English). Sources like kakao, ncsoft and qwen can thus be
+    # characters than English), so CJK sources can be
     # gated more aggressively than English sources at the same threshold. If you
     # crawl primarily CJK sources, lower this (e.g. 300-400) per stage.
     min_content_length: int = Field(default=600, ge=0)

@@ -416,6 +416,7 @@ class TestContentContainerSelection:
 
         class _Response:
             text = html
+            content = html.encode("utf-8")
             headers: ClassVar[dict[str, str]] = {
                 "content-type": "text/html; charset=utf-8"
             }
@@ -469,8 +470,8 @@ class TestContentContainerSelection:
         )
         assert "the actual body" in visible_text(out)
 
-    def test_a_page_with_no_body_yields_empty(self, monkeypatch):
-        assert self._scrape(monkeypatch, "<div>fragment</div>") != "  "
+    def test_a_page_with_no_body_yields_none(self, monkeypatch):
+        assert self._scrape(monkeypatch, "<div>fragment</div>") is None
 
     def test_fetch_failure_yields_empty(self, monkeypatch):
         from app.adapters import feeds as fp
