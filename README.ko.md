@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🤖 주간 AI 기술 블로그 다이제스트
+# 주간 AI 기술 블로그 다이제스트
 
 **그 주의 AI/ML 엔지니어링 블로그 글을 골라 요약해 메일로 보내 주는 자동화 뉴스레터.**
 
@@ -11,7 +11,7 @@ Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로
 ![AWS CDK](https://img.shields.io/badge/IaC-AWS%20CDK-orange)
 ![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock-green)
 
-🇺🇸 [English README](./README.md)
+[English README](./README.md) · [운영 가이드](./docs/operations.md) · [설계 문서](./docs/design.md)
 
 ![뉴스레터 미리보기](./app/assets/newsletter.png)
 
@@ -19,7 +19,7 @@ Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로
 
 ---
 
-## ✨ 주요 기능
+## 주요 기능
 
 - **AI 기반 큐레이션**. Amazon Bedrock에서 GPT-6.2 Sol이 글마다 관련성을 점수로 매기고,
   Claude가 여러 섹션으로 구조화된 요약을 씁니다.
@@ -49,15 +49,15 @@ Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로
   *필터*("올바른 글을 골랐나"), 하나는 *출력*("글이 잘 써졌나")을 채점합니다. 출력 검사는
   전부 결정적이며 프롬프트 규칙과 1:1로 대응하므로, 낮은 점수가 **어느 지시문을 고쳐야
   하는지**를 알려줍니다.
-- **재현 가능한 빌드**. 베이스 이미지를 digest로 고정하는 것에 더해 전이 의존성을 포함한 모든 Python 의존성을
-  `app/requirements.lock`으로 고정하고, CI가 이를 constraints로 적용해 **테스트가 실제
-  배포되는 버전을 검증**합니다.
+- **재현 가능한 빌드**. 베이스 이미지를 digest로 고정하고, 전이 의존성을 포함한 모든 Python
+  의존성을 `uv.lock`으로 고정합니다. CI와 이미지가 해시까지 같은 패키지를 설치하므로 **테스트가
+  실제 배포되는 버전을 검증**합니다.
 - **단계별 비용 추적**. 온디맨드 Bedrock에는 태그를 붙일 리소스가 없으므로, 태그가 달린
   애플리케이션 추론 프로파일로 호출하고 파이프라인 단계별 토큰 사용량을 로깅합니다.
 
 ---
 
-## 📐 문서
+## 동작 방식
 
 **AWS 아키텍처** (인프라와 데이터 흐름):
 
@@ -69,14 +69,14 @@ Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로
 
 ---
 
-## 🏗️ 아키텍처
+## 아키텍처
 
 ### 핵심 구성 요소
 
 `app/` 아래 코드는 세 계층으로 나뉩니다. `domain/`은 입출력이 없는 규칙, `application/`은
 `application/ports.py`의 인터페이스만 보고 작성한 서비스, `adapters/`는 Bedrock·AWS·웹·템플릿을
 호출하는 코드입니다. 의존은 안쪽으로만 향하고, `main.py`가 계층을 연결하며,
-`tests/test_architecture.py`가 이 규칙을 검사합니다([design.md §3](./docs/design.md#3-저장소-구조)).
+import-linter 계약(`make imports`)이 이 규칙을 검사합니다([design.md §3](./docs/design.md#3-저장소-구조)).
 
 | 모듈 | 책임 |
 | --- | --- |
@@ -110,7 +110,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 ---
 
-## 🛠️ 기술 스택
+## 기술 스택
 
 - **언어 / IaC:** Python 3.12+, AWS CDK, Docker
 - **AI:** Amazon Bedrock, LangChain
@@ -119,7 +119,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 ---
 
-## 📋 설정
+## 설정
 
 `app/configs/config-template.yaml`을 `app/configs/config-{stage}.yaml`(예: `config-dev.yaml`)로
 복사하고 `s3_bucket_name`과 `sender`를 채우세요. 모든 키의 설명은 템플릿에 있습니다. 아래는
@@ -162,7 +162,7 @@ newsletter:
 
 ---
 
-## 🚀 사용법
+## 사용법
 
 ### 인프라 배포
 
@@ -171,9 +171,9 @@ newsletter:
 # `cdk deploy`가 --profile이 가리키는 계정에 배포합니다.
 # LangSmith 트레이싱을 쓰려면 resources.langchain_tracing을 켜고, 키를 SSM SecureString
 # /<project>/<stage>/langchain-api-key로 직접 넣습니다.
-CONFIG_FILE_SUFFIX=dev cdk deploy NewsletterDevStack --profile <aws-profile>
-CONFIG_FILE_SUFFIX=prod cdk deploy NewsletterProdStack --profile <aws-profile>
-python scripts/put_inference_profiles.py --stage dev   # 계정/스테이지마다 한 번
+CONFIG_FILE_SUFFIX=dev npx aws-cdk@2.1139.0 deploy NewsletterDevStack --profile <aws-profile>
+CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 deploy NewsletterProdStack --profile <aws-profile>
+uv run python scripts/put_inference_profiles.py --stage dev   # 계정/스테이지마다 한 번
 # --all-models: 레지스트리의 모든 모델에 만들어 두면 모델을 바꿔도 바로 태그가 붙습니다
 ```
 
@@ -192,66 +192,72 @@ python scripts/put_inference_profiles.py --stage dev   # 계정/스테이지마�
 ### 로컬 실행
 
 ```bash
-# 런타임 의존성 설치
-pip install -r requirements.txt
+# 잠금 파일대로 환경 설치(uv. 개발 도구와 CDK 포함)
+make install
 
 # 환경 구성
 cp .env.template .env        # 복사한 뒤 .env 편집
 
 # 특정 주차의 다이제스트 생성·발송
-python -m app.main --end-date 2026-06-03 --recipients you@example.com
+uv run python -m app.main --end-date 2026-06-03 --recipients you@example.com
 
 # 또는 Batch 잡으로 제출
-python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@example.com
+uv run python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@example.com
 ```
 
 `--recipients`는 지정한 주소로만 보내고 전달 원장을 읽지도 쓰지도 않습니다. 유효한 주소가
 하나도 없으면 `run_batch.py`는 전체 수신자 목록으로 넘어가지 않고 오류로 종료합니다.
 
-### 테스트 & 품질 게이트
+## 개발
 
 ```bash
-# 개발 도구 설치(ruff, mypy, pytest). CI처럼 락에 맞춰 설치합니다
-pip install -r requirements.txt -c app/requirements.lock
-pip install -e ".[dev]" -c app/requirements.lock
-
-# 린트, 포맷 검사, 타입 검사, 테스트
-ruff check .
-ruff format --check .
-mypy app scripts             # main.py·run_batch.py를 포함한 패키지와 도구 스크립트
-pytest                       # 빠른 오프라인 단위/통합 스위트
+make install                 # uv sync --frozen --extra dev와 pre-commit 훅 설치
+make check                   # CI 게이트: 잠금 파일, ruff, mypy, 임포트 계약,
+                             # 커버리지를 포함한 오프라인 테스트, 필터 평가 드라이런
+make lock                    # pyproject.toml의 의존성을 고친 뒤
 
 # 생성된 실행 결과에 대한 출력 품질 루브릭. 결정적이고 오프라인이며 무료입니다
 # (--regenerate만 Bedrock을 호출). 차원마다 프롬프트 규칙 하나에 대응하고, 차원과
 # 채점 방식은 design.md §10에 있습니다. --compare는 두 실행을 비교합니다.
-python scripts/eval_summary_quality.py --date 2026-08-19
-python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
+uv run python scripts/eval_summary_quality.py --date 2026-08-19
+uv run python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
 
 # 프롬프트 수정을 같은 입력으로 A/B: 과거 실행에 저장된 기사를 현재 프롬프트로 다시
 # 요약해 루브릭을 비교합니다. 비용이 발생합니다(기사당 호출 1회).
-python scripts/eval_summary_quality.py --regenerate 2026-08-19
+uv run python scripts/eval_summary_quality.py --regenerate 2026-08-19
 
 # 필터 평가셋: 무료 드라이런(CI가 실행), 또는 실제 호출(비용 발생). 실제 호출의 기준은
 # 앵커 준수 99% 이상, min_score 결정 90% 이상, 포함 주제 재현율 75% 이상입니다.
 # --model로 다른 필터 모델을 같은 평가셋에서 비교할 수 있습니다.
-python scripts/eval_filtering.py --eval-set amazon
-python scripts/eval_filtering.py --eval-set amazon --live --stage prod
+uv run python scripts/eval_filtering.py --eval-set amazon
+uv run python scripts/eval_filtering.py --eval-set amazon --live --stage prod
 
 # 필터 루브릭 수정을 라벨 없이 실제 후보로 판단: 최근 몇 주의 후보를 고정하고 수정 전후로
 # 채점한 뒤(비용 발생), 라인업이 바뀐 글을 확인합니다. 전체 절차는 스크립트 docstring에 있습니다.
-python scripts/replay_filter.py collect --stage prod --weeks 6
-python scripts/replay_filter.py score --stage prod --label before   # 그다음 수정
-python scripts/replay_filter.py score --stage prod --label after
-python scripts/replay_filter.py compare --stage prod before after
+uv run python scripts/replay_filter.py collect --stage prod --weeks 6
+uv run python scripts/replay_filter.py score --stage prod --label before   # 그다음 수정
+uv run python scripts/replay_filter.py score --stage prod --label after
+uv run python scripts/replay_filter.py compare --stage prod before after
 ```
 
-CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간 일정에서 의존성 감사, 린트·포맷·타입·테스트
-검사, 필터 평가 드라이런과 `cdk synth`를 실행합니다([`ci.yml`](./.github/workflows/ci.yml)).
-`workflow-lint.yml`은 actionlint를 돌립니다. 출력 품질 루브릭은 생성된
-실행 결과가 있어야 하므로 직접 돌립니다.
+의존성은 `pyproject.toml` 한 곳에 선언합니다. `uv.lock`이 버전을 고정하고, 이미지는 그 내보내기인
+`app/requirements.lock`(해시 포함)을 설치합니다. CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간
+일정에서 `make check`, 의존성 감사, `cdk synth`, 오프라인 임포트 검사를 포함한 Docker 빌드,
+gitleaks 검사를 실행합니다([`ci.yml`](./.github/workflows/ci.yml)). `workflow-lint.yml`은
+actionlint를 돌립니다. 출력 품질 루브릭은 생성된 실행 결과가 있어야 하므로 직접 돌립니다.
 
 ---
 
-## 📄 라이선스
+## 문서
+
+- [docs/design.md](./docs/design.md): 각 부분이 어떻게, 왜 그렇게 동작하는지.
+- [docs/operations.md](./docs/operations.md): 배포, 알람, 운영 런북.
+- [docs/decisions.md](./docs/decisions.md): 규칙들이 나온 사고와 측정 기록.
+- [CHANGELOG.md](./CHANGELOG.md): 주요 변경, 최신순.
+- [AGENTS.md](./AGENTS.md): 이 저장소의 작업 규칙.
+
+---
+
+## 라이선스
 
 MIT

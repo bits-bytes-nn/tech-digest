@@ -91,7 +91,7 @@ summarization:
   review_summaries: true
   # Send the relevance filter the article's visible TEXT instead of its raw HTML.
   # Markup is most of a page's tokens (one page: 77,417 chars of HTML around 5,669
-  # chars of article; the cost measurement is in docs/CHANGELOG.md), and the
+  # chars of article; the cost measurement is in docs/decisions.md), and the
   # rubric scores topic and quality, which live in the prose. Summarization still
   # gets the full HTML (it needs code blocks, tables and image URLs).
   filter_on_visible_text: True
