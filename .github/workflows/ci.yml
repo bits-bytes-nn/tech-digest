@@ -18,6 +18,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The version that wrote uv.lock; [tool.uv] required-version keeps local runs
+  # on a compatible one.
+  UV_VERSION: "0.13.15"
+
 jobs:
   dependency-audit:
     # Its own job, so a newly published advisory fails this check without
@@ -30,24 +35,42 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python
+        # No version argument: .python-version is the one pin.
+        run: uv python install
+
+      - name: Install the image's dependency set
+        # The runtime set uv.lock pins, which is what the image installs.
+        # --no-install-project: pip-audit reports the editable project itself as
+        # unauditable, and --strict would fail on that.
+        run: uv sync --frozen --no-install-project
+
+      - name: Locate the installed packages
+        id: sitepackages
+        # Asserted non-empty: pip-audit on a missing --path reports no
+        # vulnerabilities and exits 0.
+        run: |
+          purelib="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          test -n "$(ls -A "$purelib")"
+          echo "purelib=$purelib" >> "$GITHUB_OUTPUT"
 
       - name: Audit the image's dependencies
         # The job parses untrusted HTML, feeds and images, so a known
-        # vulnerability in the lock fails CI. The lock pins every package, so
-        # --no-deps audits it as written. Ignored: orjson advisories with no
-        # fixed release yet (a transitive dependency app code does not call);
-        # drop each id once a fix ships.
-        run: |
-          pip install pip-audit==2.10.1
-          pip-audit -r app/requirements.lock --no-deps --strict --progress-spinner off \
-            --ignore-vuln PYSEC-2026-4403 \
-            --ignore-vuln PYSEC-2026-4404 \
-            --ignore-vuln PYSEC-2026-4405 \
-            --ignore-vuln PYSEC-2026-4406
+        # vulnerability fails CI. Ignored: orjson advisories with no fixed
+        # release yet (a transitive dependency app code does not call); drop
+        # each id once a fix ships.
+        run: >-
+          uvx --from pip-audit==2.10.1 pip-audit --strict --progress-spinner off
+          --path "${{ steps.sitepackages.outputs.purelib }}"
+          --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 
   lint-type-test:
     name: Lint, type-check & test
@@ -58,49 +81,41 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-          cache: pip
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python
+        # No version argument: .python-version is the one pin.
+        run: uv python install
+
+      - name: Lock files are current
+        # uv.lock against pyproject.toml, and the image's export against uv.lock.
+        run: make lock-check
 
       - name: Install dependencies
-        # The container's dependency lock is applied as a CONSTRAINTS file, so the
-        # tests run against the exact versions the image ships rather than the
-        # latest releases the `>=` ranges allow. aws-cdk-lib is not in the image,
-        # so it is pinned in requirements.txt instead.
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -c app/requirements.lock
-          pip install -e ".[dev]" -c app/requirements.lock
+        run: uv sync --frozen --extra dev
 
-      - name: Ruff lint
-        run: ruff check .
-
-      - name: Ruff format check
-        run: ruff format --check .
+      - name: Ruff lint and format check
+        run: make lint
 
       - name: Mypy type-check
-        # The whole `app` package, entry points main.py / run_batch.py included,
-        # under the one `app.*` import root the images also use.
-        run: mypy app scripts
+        run: make typecheck
+
+      - name: Import contracts
+        # The ports-and-adapters dependency rule, [tool.importlinter].
+        run: make imports
 
       - name: Run tests
-        # --cov-fail-under is a ratchet, not a target: keep it within a point or
-        # two of actual coverage so removing tests from a covered path fails here.
-        # sys.monitoring-based measurement (Python 3.12+) keeps the run fast.
-        env:
-          COVERAGE_CORE: sysmon
-        run: >-
-          pytest --cov=app --cov-report=term-missing --cov-report=xml
-          --cov-fail-under=93
+        # The coverage gate is [tool.coverage.report] fail_under.
+        run: make test
 
-      - name: Filtering eval harness (dry run — no AWS, no cost)
-        # Validates the eval set + analysis wiring stay healthy. The live
-        # scoring pass (real Bedrock, cost) is run manually, not in CI.
-        run: |
-          python scripts/eval_filtering.py --eval-set all
-          python scripts/eval_filtering.py --eval-set amazon
+      - name: Filtering eval harness (dry run, no AWS, no cost)
+        # The live scoring pass (real Bedrock, cost) is run manually.
+        run: make eval-dry-run
 
       - name: Upload coverage
         if: always()
@@ -119,31 +134,75 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-          cache: pip
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
-      - name: Set up Node (for AWS CDK CLI)
+      - name: Set up Python
+        # No version argument: .python-version is the one pin.
+        run: uv python install
+
+      - name: Set up Node (for the AWS CDK CLI)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Node 20 is past end-of-life; the CDK CLI is exercised on the current LTS.
           node-version: "22"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -c app/requirements.lock
-          npm install -g aws-cdk@2.1139.0
-
       - name: CDK synth (Batch + new VPC; no AWS creds)
-        # The app makes no AWS call, so a dummy account and dummy AZs are all
-        # an offline synth needs.
-        run: cdk synth --quiet
+        # The app makes no AWS call, so a dummy account and dummy AZs are all an
+        # offline synth needs (see the Makefile). The CLI version is pinned there.
+        run: make synth
+
+  docker-build:
+    name: Docker build & import check
+    # synth never builds the image asset, so a broken Dockerfile or lock would
+    # otherwise surface only at `cdk deploy`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the batch image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # The same context and file the CDK image asset uses.
+          context: app
+          file: app/Dockerfile-batch
+          platforms: linux/amd64
+          provenance: false
+          load: true
+          tags: tech-digest-batch:ci
+          cache-from: type=gha,scope=batch
+          cache-to: type=gha,mode=max,scope=batch
+
+      - name: Import check without network or credentials
+        # Importing the entry points must be pure, so an import-time AWS call
+        # or fetch fails here instead of in the Saturday run.
+        run: >-
+          docker run --rm --network none --entrypoint python3 tech-digest-batch:ci
+          -c "import app.main, app.run_batch; import shutil, os;
+          assert shutil.which(os.environ['CHROME_BINARY']), 'no Chrome'"
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: a shallow clone would scan only the tip.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
-          CDK_DEFAULT_ACCOUNT: "111111111111"
-          CDK_DEFAULT_REGION: "ap-northeast-2"
-          CDK_SYNTH_DUMMY_AZS: "1"
-          JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION: "1"
-          CONFIG_FILE_SUFFIX: ci-batch
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"

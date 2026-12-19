@@ -38,12 +38,13 @@ RUN fc-cache -fv
 # `python3 -m app.main` from /srv: the same `app.*` import root as the repo.
 WORKDIR /srv
 
-# Install from the LOCK, not the ranges: requirements.txt says what versions are
-# compatible, requirements.lock says which ones this image ships. Resolving the
-# ranges at build time meant a `cdk deploy` could pull a release CI never tested,
-# and two deploys of one commit could differ.
-COPY requirements.txt requirements.lock ./
-RUN python3 -m pip install --no-cache-dir --break-system-packages -r requirements.lock
+# Install the exact set uv.lock pins: requirements.lock is its `uv export`, with
+# hashes, so a release CI never tested cannot reach the image and two deploys of
+# one commit ship the same packages. --no-deps: the export already lists every
+# transitive dependency.
+COPY requirements.lock ./
+RUN python3 -m pip install --no-cache-dir --break-system-packages --no-deps \
+        --require-hashes -r requirements.lock
 
 COPY . app/
 
