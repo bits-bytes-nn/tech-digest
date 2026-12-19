@@ -18,3 +18,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 2
+    # Digest updates of 24.04 only: a new Ubuntu release changes the system
+    # Python and is a migration, not a bump.
+    ignore:
+      - dependency-name: ubuntu/ubuntu
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
