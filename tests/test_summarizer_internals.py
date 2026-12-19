@@ -1157,6 +1157,14 @@ class TestFitLength:
         _, out = self._fit(monkeypatch, self.LONG, answer)
         assert "측정값과 메커니즘" in out
 
+    def test_a_rewrite_that_drops_the_code_keeps_the_original(self, monkeypatch):
+        """The length check alone would accept a rewrite that met the budget by
+        deleting the feature's code."""
+        with_code = self.LONG + "<pre><code>client.invoke(model_id)</code></pre>"
+        short = "<p>" + "줄인 요약 문장입니다. " * 300 + "</p>"
+        _, out = self._fit(monkeypatch, with_code, short)
+        assert "<pre>" in out and "측정값과 메커니즘" in out
+
 
 @pytest.mark.parametrize(
     ("language", "limit"), [(Language.KO, 6000), (Language.EN, 2000)]

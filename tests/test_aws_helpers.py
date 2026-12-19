@@ -105,7 +105,11 @@ class TestSendEmail:
                 )
 
         ok = send_email(
-            _FakeSession(_Rejects()), "s", "a@b.com", ["reader@corp.example"], "<p>x</p>"
+            _FakeSession(_Rejects()),
+            "s",
+            "a@b.com",
+            ["reader@corp.example"],
+            "<p>x</p>",
         )
         assert ok is False
         assert "reader@corp.example" not in caplog.text

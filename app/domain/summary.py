@@ -689,7 +689,7 @@ def review_overreach(
     dropped = [h for h in kept_before if h not in kept_after]
     if len(dropped) > MAX_REVIEW_DROPPED_SECTIONS:
         return f"{len(dropped)} sections deleted"
-    for tag in ("pre", "table", "img"):
+    for tag in STRUCTURAL_TAGS:
         had = sum(_count(html, tag) for html in kept_before.values())
         has = sum(_count(html, tag) for html in kept_after.values())
         in_dropped = sum(_count(kept_before[h], tag) for h in dropped)
@@ -704,6 +704,24 @@ def review_overreach(
 
 # The checklist can empty two sections (📊 and 🔮); more is a rewrite.
 MAX_REVIEW_DROPPED_SECTIONS = 2
+
+
+# Elements a summary keeps through any rewrite: code, a comparison table, a figure.
+STRUCTURAL_TAGS: tuple[str, ...] = ("pre", "table", "img")
+
+
+def structure_lost(before: str, after: str) -> str | None:
+    """Which structural element a rewrite dropped (``"<pre> 2 -> 1"``), or None.
+
+    A shortening may cut prose freely but not the code, tables or figures the
+    reader came for; the length check alone would accept a rewrite that met the
+    budget by deleting them.
+    """
+    for tag in STRUCTURAL_TAGS:
+        had, has = _count(before, tag), _count(after, tag)
+        if has < had:
+            return f"<{tag}> {had} -> {has}"
+    return None
 
 
 def _count(html: str, tag: str) -> int:

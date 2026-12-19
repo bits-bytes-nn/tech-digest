@@ -121,3 +121,14 @@ class TestPromptWindowsAgree:
         low, high = GreetingPrompt.EN_WORD_RANGE
         template = GreetingPrompt._human_prompt_template[Language.EN]
         assert f"{low}-{high} words" in template
+
+
+class TestAnEmptyGreetingIsNotShipped:
+    def test_an_empty_draft_and_revision_raise_so_the_fixed_intro_ships(self):
+        import pytest
+
+        from app.application.llm_batching import EmptyModelOutput
+
+        g = _greeter(Language.KO, "   ", "")
+        with pytest.raises(EmptyModelOutput):
+            g.greet("context")

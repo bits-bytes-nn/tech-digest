@@ -97,10 +97,12 @@ def retry_with_backoff(
     attempts: int = MAX_RETRIES,
 ) -> Callable:
     """Exponential-backoff retry for errors ``is_retryable`` accepts, logging
-    each attempt."""
+    each attempt. Up to one ``multiplier`` of random delay is added, so calls
+    throttled together (the batch runs several at once) do not retry in step."""
     return tenacity.retry(
         retry=tenacity.retry_if_exception(is_retryable),
-        wait=tenacity.wait_exponential(multiplier=multiplier, max=max_wait),
+        wait=tenacity.wait_exponential(multiplier=multiplier, max=max_wait)
+        + tenacity.wait_random(0, multiplier if max_wait else 0),
         stop=tenacity.stop_after_attempt(attempts),
         before_sleep=_retry_log_callback(operation_name),
         reraise=True,
