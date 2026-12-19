@@ -1,7 +1,7 @@
 # Pinned by digest for reproducible builds. To update: refresh both the tag and
 # the digest together via `docker buildx imagetools inspect
 # public.ecr.aws/ubuntu/ubuntu:24.04`.
-FROM public.ecr.aws/ubuntu/ubuntu:24.04@sha256:8c10ecc59261c77dd866fa8587f1b9cbf172ad8f1253f0af96eaae0fa390c132
+FROM public.ecr.aws/ubuntu/ubuntu:26.10@sha256:3150614e493d712fd99487c0c55ea96106d6c09d35d407b18ae0ddc214e400ee
 
 # Ubuntu 24.04 ships Python 3.12, matching the project's requires-python.
 ENV DEBIAN_FRONTEND=noninteractive \
