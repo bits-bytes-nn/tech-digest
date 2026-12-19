@@ -26,8 +26,6 @@ class _FakeResponse:
     ):
         self.status_code = status_code
         self.headers = headers or {}
-        # The robust request re-checks the final landing host for SSRF; tests
-        # default to an external URL so the guard is a no-op unless overridden.
         self.url = url
         # Redirects are now followed manually and every hop is SSRF-validated,
         # so the fake must advertise whether it is a redirect (and carry a
@@ -147,6 +145,7 @@ class TestSSRFGuard:
             "http://0x7f000001/admin",  # hex 127.0.0.1
             "http://017700000001/admin",  # octal 127.0.0.1
             "http://2852039166/latest/meta-data/",  # decimal 169.254.169.254
+            "http://100.64.0.1/",  # shared CGNAT space, neither private nor global
         ],
     )
     def test_blocks_internal_targets_without_requesting(self, monkeypatch, url):
@@ -157,12 +156,19 @@ class TestSSRFGuard:
         assert session.calls == 0
 
     def test_blocks_redirect_to_internal_host(self, monkeypatch):
-        # External target that 302-redirects to the metadata IP: each hop is
-        # validated BEFORE connecting, so the redirect target is rejected before
-        # any request is made to it. The block is deterministic across header
-        # sets, so every set hits the same redirect -> None.
+        # An external target that 302-redirects to the metadata IP: each hop is
+        # validated BEFORE connecting, so only the first request is ever made.
         meta = "http://169.254.169.254/latest/meta-data/"
         redirect = _FakeResponse(302, headers={"location": meta}, is_redirect=True)
+        session = _FakeSession([redirect] * 3)
+        _patch_session(monkeypatch, session)
+        assert make_robust_request("https://example.com") is None
+        assert session.calls == 1
+
+    def test_a_malformed_redirect_is_refused_not_raised(self, monkeypatch):
+        redirect = _FakeResponse(
+            302, headers={"location": "http://[unclosed"}, is_redirect=True
+        )
         session = _FakeSession([redirect] * 3)
         _patch_session(monkeypatch, session)
         assert make_robust_request("https://example.com") is None

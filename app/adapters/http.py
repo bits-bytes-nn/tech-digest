@@ -27,17 +27,10 @@ MAX_REDIRECTS: int = 5
 
 
 def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """True if ``ip`` falls in an SSRF-sensitive range (private / loopback /
-    link-local / reserved / multicast / unspecified) — notably the cloud
-    metadata endpoint 169.254.169.254."""
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    )
+    """True unless ``ip`` is globally routable: private, loopback, link-local
+    (the metadata endpoint 169.254.169.254), shared CGNAT space (100.64.0.0/10),
+    reserved, unspecified and multicast addresses are all refused."""
+    return not ip.is_global or ip.is_multicast
 
 
 def _is_blocked_host(host: str) -> bool:
@@ -152,7 +145,11 @@ def _get_following_redirects(
     """
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        host = urlparse(current).hostname or ""
+        try:
+            host = urlparse(current).hostname or ""
+        except ValueError:
+            logger.warning("Refusing malformed URL: '%s'", current)
+            return None
         if _is_blocked_host(host):
             logger.warning("Refusing request to blocked host: '%s'", current)
             return None
@@ -165,7 +162,13 @@ def _get_following_redirects(
             stream=stream,
         )
         if response.is_redirect and response.headers.get("location"):
-            current = urljoin(current, response.headers["location"])
+            try:
+                current = urljoin(current, response.headers["location"])
+            except ValueError:
+                # A malformed Location (e.g. an unclosed IPv6 bracket) is
+                # refused like a blocked hop, not raised to the caller.
+                logger.warning("Refusing malformed redirect from '%s'", current)
+                return None
             continue
         return response
     logger.warning("Too many redirects for '%s'; refusing.", url)
