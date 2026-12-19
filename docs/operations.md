@@ -48,13 +48,13 @@
 
 ### 실행 누락 경보를 처음 만들 때
 
-`<project>-<stage>-missing-run`은 지난 7일에 끝난 실행이 없으면 울리고, 데이터가 없으면 위반으로
+`<project>-<stage>-missing-run`은 지난 7일에 시작한 실행이 없으면 울리고, 데이터가 없으면 위반으로
 봅니다. 메트릭 필터는 만들어진 뒤의 로그만 세므로, 경보를 처음 배포하면 다음 정기 실행까지 경보
 상태가 됩니다. 그 주에 이미 실행이 끝났다면 배포 직후 데이터 하나를 넣어 둡니다.
 
 ```bash
 aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
-  --namespace tech-digest-<stage> --metric-name RunsCompleted --value 1
+  --namespace tech-digest-<stage> --metric-name RunsStarted --value 1
 ```
 
 ## 알람과 대응
@@ -68,7 +68,7 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 | Batch `FAILED` 이벤트 | 잡이 실패했거나 RUNNABLE 한도를 넘겨 취소됨 | 로그 그룹의 마지막 스트림, 잡의 `statusReason`. 종료 코드 1은 앱이 이미 실패 알림을 보낸 실패라 재시도하지 않습니다 |
 | `...-batch-job-failed-undelivered` | FAILED 알림을 SNS로 배달하지 못함 | 토픽 정책(EventBridge 허용 문)과 토픽 존재 여부, 그리고 Batch 콘솔에서 실패한 잡 |
 | `...-schedule-dlq` | 예약 호출이 대상에 배달되지 못해 데드레터 큐로 감 | 큐의 메시지 본문(오류 사유), 잡 큐·정의가 살아 있는지. 그 주 호는 수동으로 실행합니다 |
-| `...-missing-run` | 지난 7일에 끝난 실행이 없음 | 스케줄 규칙이 켜져 있는지, 잡이 제출됐는지, RUNNABLE에 머물러 있는지 |
+| `...-missing-run` | 지난 7일에 시작한 실행이 없음 | 스케줄 규칙이 켜져 있는지, 잡이 제출됐는지, RUNNABLE에 머물러 있는지 |
 | 예산 메일(`tech-digest-monthly`) | `Project` 태그 비용이 월 예산의 80%를 넘었거나 예측이 100%를 넘음 | Cost Explorer에서 `Project` 태그로 서비스별 비용 |
 | 비용 이상 메일 | 하루 예산치 이상의 이상 비용 | 같은 방법으로 원인 서비스와 사용 유형 |
 

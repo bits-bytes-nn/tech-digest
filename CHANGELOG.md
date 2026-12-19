@@ -11,7 +11,7 @@ The incidents and measurements behind each rule are recorded in [docs/decisions.
     test. `Makefile` holds the gate CI runs (`make check`); pre-commit runs its fast part plus gitleaks.
   - CI adds a Docker build with an offline import check and a full-history gitleaks scan; the
     dependency audit runs on the installed locked set.
-  - New alarms: no finished run in 7 days, a FAILED-job notice EventBridge could not deliver; the SNS
+  - New alarms: no run started in 7 days, a FAILED-job notice EventBridge could not deliver; the SNS
     topic accepts TLS only. `resources.monthly_budget_usd` adds a monthly budget and a cost anomaly
     monitor on the `Project` tag.
   - Each module logs through `logging.getLogger(__name__)`; log lines name the module.

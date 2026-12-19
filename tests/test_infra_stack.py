@@ -367,9 +367,9 @@ def _alarm(template: dict, name_suffix: str) -> dict:
     return alarm["Properties"]
 
 
-def test_a_week_without_a_finished_run_alarms(template):
+def test_a_week_without_a_started_run_alarms(template):
     [metric_filter] = _resources(template, "AWS::Logs::MetricFilter")
-    assert metric_filter["Properties"]["FilterPattern"] == '"RUN_SUMMARY"'
+    assert metric_filter["Properties"]["FilterPattern"] == '"RUN_STARTED"'
     alarm = _alarm(template, "-missing-run")
     assert alarm["Period"] == 7 * 24 * 3600
     assert alarm["ComparisonOperator"] == "LessThanThreshold"

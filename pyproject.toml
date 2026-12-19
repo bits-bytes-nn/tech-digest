@@ -27,9 +27,13 @@ dependencies = [
     "langchain-classic>=1.0.1",
     "langchain-core>=0.3.77",
     "markdown>=3.4.1",
+    # Imported directly (config loading, template escaping); declared so a
+    # relock cannot drop them when an upstream stops pulling them in.
+    "markupsafe>=2.1",
     "pillow>=10.2.0",
     "pydantic[email]>=2.10.3",
     "python-dotenv>=1.0.1",
+    "pyyaml>=6.0",
     "requests>=2.32.3",
     "selenium>=4.30.0",
     "tenacity>=8.2.2",
@@ -218,6 +222,7 @@ forbidden_modules = [
     "langchain_core",
     "langchain_aws",
     "langchain_classic",
+    "langchain_text_splitters",
     "tenacity",
     "tqdm",
 ]
