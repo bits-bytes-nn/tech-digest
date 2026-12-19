@@ -51,7 +51,7 @@ COPY . app/
 # Run as a non-root user. Chrome already runs with --no-sandbox /
 # --disable-dev-shm-usage (see rendering._configure_chrome_options),
 # so it works without root. On AWS the app writes under /tmp (ROOT_DIR), not
-# /srv, so the read-only app dir owned by this user is sufficient.
+# /srv; /srv is owned by this user, and Chrome keeps its profile in its home.
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /srv
 USER appuser
 

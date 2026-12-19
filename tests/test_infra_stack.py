@@ -285,6 +285,11 @@ def test_a_dropped_schedule_lands_in_the_dlq(template):
     [target] = schedule["Properties"]["Targets"]
     assert "DeadLetterConfig" in target
     assert target["RetryPolicy"]["MaximumRetryAttempts"] == 2
+    # Each new message alarms; a visible-count alarm stays in ALARM for the
+    # queue's retention and never notifies a second drop.
+    alarm = _alarm(template, "-schedule-dlq")
+    assert alarm["MetricName"] == "NumberOfMessagesSent"
+    assert alarm["Statistic"] == "Sum"
 
 
 def test_job_logs_expire_and_jobs_time_out(template):
@@ -405,6 +410,8 @@ def test_spend_is_watched_on_the_project_tag(template):
     [budget] = _resources(template, "AWS::Budgets::Budget")
     data = budget["Properties"]["Budget"]
     assert data["BudgetLimit"] == {"Amount": 60.0, "Unit": "USD"}
+    # Stage-qualified, as every other resource name.
+    assert data["BudgetName"] == "tech-digest-dev-monthly"
     assert data["CostFilters"] == {"TagKeyValue": ["user:Project$tech-digest"]}
     [monitor] = _resources(template, "AWS::CE::AnomalyMonitor")
     assert json.loads(monitor["Properties"]["MonitorSpecification"]) == {

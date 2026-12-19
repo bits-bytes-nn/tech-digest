@@ -67,9 +67,9 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 | --- | --- | --- |
 | Batch `FAILED` 이벤트 | 잡이 실패했거나 RUNNABLE 한도를 넘겨 취소됨 | 로그 그룹의 마지막 스트림, 잡의 `statusReason`. 종료 코드 1은 앱이 이미 실패 알림을 보낸 실패라 재시도하지 않습니다 |
 | `...-batch-job-failed-undelivered` | FAILED 알림을 SNS로 배달하지 못함 | 토픽 정책(EventBridge 허용 문)과 토픽 존재 여부, 그리고 Batch 콘솔에서 실패한 잡 |
-| `...-schedule-dlq` | 예약 호출이 대상에 배달되지 못해 데드레터 큐로 감 | 큐의 메시지 본문(오류 사유), 잡 큐·정의가 살아 있는지. 그 주 호는 수동으로 실행합니다 |
-| `...-missing-run` | 지난 7일에 시작한 실행이 없음 | 스케줄 규칙이 켜져 있는지, 잡이 제출됐는지, RUNNABLE에 머물러 있는지 |
-| 예산 메일(`tech-digest-monthly`) | `Project` 태그 비용이 월 예산의 80%를 넘었거나 예측이 100%를 넘음 | Cost Explorer에서 `Project` 태그로 서비스별 비용 |
+| `...-schedule-dlq` | 예약 호출이 대상에 배달되지 못해 데드레터 큐로 감(새 메시지마다 울림) | 큐의 메시지 본문(오류 사유), 잡 큐·정의가 살아 있는지. 그 주 호는 수동으로 실행하고, 원인을 본 메시지는 큐에서 지웁니다 |
+| `...-missing-run` | 지난 7일에 시작한 실행이 없음 | 스케줄 규칙이 켜져 있는지, 잡이 제출됐는지, RUNNABLE에 머물러 있는지. 실행일에 울렸다가 한 시간 안에 풀리면 시작이 지난주보다 늦어진 것입니다. 스케줄을 옮긴 뒤에는 위의 첫 배포 때처럼 데이터 하나를 넣습니다 |
+| 예산 메일(`tech-digest-<stage>-monthly`) | `Project` 태그 비용이 월 예산의 80%를 넘었거나 예측이 100%를 넘음 | Cost Explorer에서 `Project` 태그로 서비스별 비용 |
 | 비용 이상 메일 | 하루 예산치 이상의 이상 비용 | 같은 방법으로 원인 서비스와 사용 유형 |
 
 ### 소스와 내용
@@ -113,6 +113,8 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 
 ## 저장소 규칙
 
-- `main`은 브랜치 보호가 걸려 있습니다. PR이 필요하고, 필수 검사는 "Lint, type-check & test"와
-  "CDK synth (validate infra)"이며(엄격 모드), 관리자에게도 적용됩니다. PR은 리베이스 머지합니다.
+- `main`은 브랜치 보호가 걸려 있습니다. PR이 필요하고, 필수 검사는 "Lint, type-check & test",
+  "CDK synth (validate infra)", "Docker build & import check", "Secret scan"이며(엄격 모드),
+  관리자에게도 적용됩니다. 의존성 감사는 PR과 무관한 새 권고로도 실패하므로 필수에서 뺐습니다. PR은
+  리베이스 머지합니다.
 - 시험 발송은 자기 주소로만 합니다(`--recipients`). 목록 발송은 정기 실행만 합니다.

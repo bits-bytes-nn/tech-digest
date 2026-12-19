@@ -102,7 +102,10 @@ collect → gate → filter → rank → summarize → greet → render → deli
 
 - **Batch**. runs the pipeline container on EC2, Spot first and on-demand as the fallback.
 - **EventBridge**. scheduled execution (template default: Fridays 01:00 UTC; prod runs Saturdays).
-- **S3**. config, recipients, generated newsletters, and article HTML.
+- **S3**. the recipient list, generated newsletters, and the delivery ledger (the stage
+  config is baked into the image).
+- **CloudWatch**. alarms on a week with no run, a dropped schedule trigger and an
+  undelivered failure notice; an optional monthly budget and cost anomaly monitor.
 - **SSM Parameter Store**. LangChain API key (a SecureString you put yourself) and Batch
   queue/definition names.
 - **SES**. newsletter delivery. **SNS** — alerts, sent only when something goes wrong.

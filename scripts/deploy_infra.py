@@ -465,8 +465,11 @@ class NewsletterStack(Stack):
                 "A scheduled newsletter invocation was dropped and sent to the "
                 "dead-letter queue — the run likely did not start."
             ),
-            metric=dlq.metric_approximate_number_of_messages_visible(
-                period=Duration.minutes(5), statistic="Maximum"
+            # Messages SENT in the period, not visible ones: a visible message
+            # stays for the 14-day retention and keeps the alarm in ALARM, so a
+            # second dropped trigger would never notify.
+            metric=dlq.metric_number_of_messages_sent(
+                period=Duration.minutes(5), statistic="Sum"
             ),
             threshold=0,
             evaluation_periods=1,
@@ -618,7 +621,7 @@ class NewsletterStack(Stack):
             self,
             "SpendBudget",
             budget=budgets.CfnBudget.BudgetDataProperty(
-                budget_name=f"{self.project_name}-monthly",
+                budget_name=self._get_resource_name("monthly"),
                 budget_type="COST",
                 time_unit="MONTHLY",
                 budget_limit=budgets.CfnBudget.SpendProperty(
@@ -641,7 +644,7 @@ class NewsletterStack(Stack):
         monitor = ce.CfnAnomalyMonitor(
             self,
             "SpendAnomalyMonitor",
-            monitor_name=self.project_name,
+            monitor_name=self._get_resource_name("spend"),
             monitor_type="CUSTOM",
             monitor_specification=json.dumps(
                 {"Tags": {"Key": "Project", "Values": [self.project_name]}}
@@ -650,7 +653,7 @@ class NewsletterStack(Stack):
         ce.CfnAnomalySubscription(
             self,
             "SpendAnomalySubscription",
-            subscription_name=self.project_name,
+            subscription_name=self._get_resource_name("spend"),
             frequency="DAILY",
             monitor_arn_list=[monitor.attr_monitor_arn],
             subscribers=[

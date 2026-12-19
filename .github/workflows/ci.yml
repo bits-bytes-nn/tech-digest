@@ -92,6 +92,13 @@ jobs:
         # No version argument: .python-version is the one pin.
         run: uv python install
 
+      - name: Set up Node (the infra tests synthesize the stack through jsii)
+        # tests/test_infra_stack.py skips without Node; installed here so the
+        # IAM and alarm assertions never pass by being skipped.
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
       - name: Lock files are current
         # uv.lock against pyproject.toml, and the image's export against uv.lock.
         run: make lock-check
@@ -181,6 +188,9 @@ jobs:
           tags: tech-digest-batch:ci
           cache-from: type=gha,scope=batch
           cache-to: type=gha,mode=max,scope=batch
+          # The weekly run rebuilds from scratch, so a broken apt source or a
+          # removed package surfaces before the next deploy, not at it.
+          no-cache: ${{ github.event_name == 'schedule' }}
 
       - name: Import check without network or credentials
         # Importing the entry points must be pure, so an import-time AWS call

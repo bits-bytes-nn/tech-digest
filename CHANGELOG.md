@@ -3,6 +3,18 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-19: review round 1.
+  - Fix: the entry points log under the configured `app` logger; run as `python -m app.main`
+    their INFO lines, `RUN_STARTED` included, were dropped.
+  - Delivery: SES errors are masked in logs and alerts, an account-wide SES refusal stops the run,
+    an empty recipient override reaches nobody, AWS calls have explicit timeouts.
+  - Crawl: the SSRF guard refuses every non-global address and malformed redirects; a scraper whose
+    in-window items all fail is FAILED.
+  - Summaries: the shortener keeps code, tables and figures; an empty greeting ships the fixed intro;
+    retries are jittered.
+  - Infra: the schedule DLQ alarm fires on each new message; spend guard names carry the stage. CI
+    installs Node for the infra tests and rebuilds the image without cache weekly; Dependabot
+    watches the base image.
 - 2026-12-19: tooling and operations aligned with the sibling repositories.
   - Dependencies are declared once, in `pyproject.toml`, and pinned by `uv.lock`; the image installs
     its hashed export `app/requirements.lock`. `requirements.txt` and `app/requirements.txt` are gone.
