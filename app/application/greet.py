@@ -2,7 +2,7 @@ import logging
 
 from langchain_core.output_parsers import StrOutputParser
 
-from app.application.llm_batching import retry_with_backoff
+from app.application.llm_batching import EmptyModelOutput, retry_with_backoff
 from app.application.ports import ChatModelProvider
 from app.application.prompts.prompts import GreetingPrompt, GreetingRevisionPrompt
 from app.domain.constants import Language, LanguageModelId
@@ -62,6 +62,10 @@ class Greeter:
         """
         draft = self._generate(context)
         greeting = self._enforce_length(draft)
+        if not greeting.strip():
+            # A refusal or a thinking-only reply; the caller ships the fixed
+            # intro instead of a blank paragraph.
+            raise EmptyModelOutput("the greeting model returned no text")
         # The one spacing slip a model keeps making; fixed in code, not prompted.
         return (
             greeting.replace("이번주", "이번 주")

@@ -44,6 +44,7 @@ from app.domain.summary import (
     review_overreach,
     select_for_digest,
     strip_unsourced_images,
+    structure_lost,
     unsourced_urls,
 )
 
@@ -734,6 +735,14 @@ class Summarizer:
                 )
                 break
             revised_length = self._length(shortened)
+            if lost := structure_lost(best_html, shortened):
+                logger.warning(
+                    "Shortened summary of '%s' dropped %s; keeping the previous "
+                    "version.",
+                    post.title,
+                    lost,
+                )
+                break
             if self._unusable_summary(shortened) or revised_length >= best:
                 logger.warning(
                     "Shortened summary of '%s' is not usable or not shorter "
