@@ -1157,13 +1157,36 @@ class TestFitLength:
         _, out = self._fit(monkeypatch, self.LONG, answer)
         assert "측정값과 메커니즘" in out
 
-    def test_a_rewrite_that_drops_the_code_keeps_the_original(self, monkeypatch):
+    def test_a_rewrite_that_drops_every_code_block_keeps_the_original(
+        self, monkeypatch
+    ):
         """The length check alone would accept a rewrite that met the budget by
         deleting the feature's code."""
         with_code = self.LONG + "<pre><code>client.invoke(model_id)</code></pre>"
         short = "<p>" + "줄인 요약 문장입니다. " * 300 + "</p>"
         _, out = self._fit(monkeypatch, with_code, short)
         assert "<pre>" in out and "측정값과 메커니즘" in out
+
+    def test_a_rewrite_that_drops_only_the_setup_code_is_kept(self, monkeypatch):
+        """The prompt says to delete setup-only code first; that rewrite is the
+        one it asked for."""
+        two_blocks = (
+            self.LONG
+            + "<pre><code>pip install sdk</code></pre>"
+            + "<pre><code>client.invoke(model_id)</code></pre>"
+        )
+        short = (
+            "<p>" + "줄인 요약 문장입니다. " * 300 + "</p>"
+            "<pre><code>client.invoke(model_id)</code></pre>"
+        )
+        _, out = self._fit(monkeypatch, two_blocks, short)
+        assert "줄인 요약" in out and "pip install" not in out
+
+    def test_a_rewrite_that_drops_a_table_keeps_the_original(self, monkeypatch):
+        with_table = self.LONG + "<table><tr><td>p50</td><td>12 ms</td></tr></table>"
+        short = "<p>" + "줄인 요약 문장입니다. " * 300 + "</p>"
+        _, out = self._fit(monkeypatch, with_table, short)
+        assert "<table" in out and "측정값과 메커니즘" in out
 
 
 @pytest.mark.parametrize(

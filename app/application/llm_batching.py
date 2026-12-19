@@ -58,7 +58,7 @@ def is_retryable(error: BaseException) -> bool:
     Throttling, server faults, dropped connections and timeouts can. Anything
     else is permanent: a 400 for a bad request shape or a missing permission, a
     bug in this code, or malformed output the repair model already had one try
-    at. Each retry backs off up to ~330s per item, so retrying a permanent error
+    at. Each retry backs off up to ~450s per item (with jitter), so retrying a permanent error
     on the filter (one call per collected post) would hold a run for over an hour.
 
     Only the explicit cause chain (``raise ... from``) is walked. The implicit

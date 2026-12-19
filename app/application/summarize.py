@@ -43,8 +43,8 @@ from app.domain.summary import (
     postprocess_summary,
     review_overreach,
     select_for_digest,
+    shortening_lost,
     strip_unsourced_images,
-    structure_lost,
     unsourced_urls,
 )
 
@@ -721,6 +721,7 @@ class Summarizer:
         for _ in range(self.MAX_SHORTENING_ROUNDS):
             if best <= limit * self.LENGTH_TOLERANCE:
                 break
+            previous_draft = draft
             try:
                 draft = SummaryOutput.model_validate(
                     {"summary": self._shorten(draft, best)["summary"]}
@@ -735,7 +736,9 @@ class Summarizer:
                 )
                 break
             revised_length = self._length(shortened)
-            if lost := structure_lost(best_html, shortened):
+            # Compared on the model's drafts, before finalization re-checks
+            # images over the network.
+            if lost := shortening_lost(previous_draft, draft):
                 logger.warning(
                     "Shortened summary of '%s' dropped %s; keeping the previous "
                     "version.",

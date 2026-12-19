@@ -706,21 +706,23 @@ def review_overreach(
 MAX_REVIEW_DROPPED_SECTIONS = 2
 
 
-# Elements a summary keeps through any rewrite: code, a comparison table, a figure.
+# Elements a review keeps unless it deletes their section: code, a table, a figure.
 STRUCTURAL_TAGS: tuple[str, ...] = ("pre", "table", "img")
 
 
-def structure_lost(before: str, after: str) -> str | None:
-    """Which structural element a rewrite dropped (``"<pre> 2 -> 1"``), or None.
+def shortening_lost(before: str, after: str) -> str | None:
+    """What a shortening removed that its prompt says to keep, or None.
 
-    A shortening may cut prose freely but not the code, tables or figures the
-    reader came for; the length check alone would accept a rewrite that met the
-    budget by deleting them.
+    The shortening prompt keeps every table and the code that shows the feature,
+    and deletes setup-only code blocks first; images it does not mention. So
+    every table must survive and, if the draft had code, at least one block. The
+    length check alone accepted a rewrite that met the budget by deleting them.
     """
-    for tag in STRUCTURAL_TAGS:
-        had, has = _count(before, tag), _count(after, tag)
-        if has < had:
-            return f"<{tag}> {had} -> {has}"
+    had, has = _count(before, "table"), _count(after, "table")
+    if has < had:
+        return f"<table> {had} -> {has}"
+    if _count(before, "pre") and not _count(after, "pre"):
+        return "every code block"
     return None
 
 

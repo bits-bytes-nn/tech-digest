@@ -9,6 +9,7 @@ import functools
 import logging
 import os
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,7 @@ def _boto_sessions(config: Config) -> tuple[boto3.Session, boto3.Session]:
         BotocoreConfig(
             connect_timeout=5,
             read_timeout=30,
+            # max_attempts counts retries: four attempts in all.
             retries={"mode": "standard", "max_attempts": 3},
         )
     )
@@ -234,7 +236,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
     except Exception as e:
         # An SES or S3 error message can carry a recipient's address.
         error = mask_emails(str(e))
-        logger.error("An error occurred: %s", error, exc_info=True)
+        # The traceback, masked too: exc_info would print the chained
+        # ClientError's message as it came, address included.
+        logger.error(
+            "An error occurred: %s\n%s",
+            error,
+            mask_emails("".join(traceback.format_exception(e))),
+        )
         topic_arn = os.environ.get(EnvVars.TOPIC_ARN.value)
         if is_running_in_aws() and topic_arn:
             send_failure_notification(

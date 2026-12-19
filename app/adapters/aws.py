@@ -292,7 +292,11 @@ def send_email(
         )
         return True
     except ClientError as e:
-        if e.response.get("Error", {}).get("Code") in ACCOUNT_WIDE_SES_ERRORS:
+        error = e.response.get("Error", {})
+        # A spent daily quota comes back as Throttling; no later recipient
+        # gets through either.
+        quota_spent = "daily message quota" in str(error.get("Message", "")).lower()
+        if error.get("Code") in ACCOUNT_WIDE_SES_ERRORS or quota_spent:
             # Every recipient would fail the same way: stop the run (exit 1,
             # FAILED alert) instead of trying each address in turn.
             raise MailServiceUnavailableError(mask_emails(str(e))) from e
