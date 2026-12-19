@@ -1,4 +1,5 @@
 import functools
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -45,7 +46,8 @@ from app.domain.summary import (
     strip_unsourced_images,
     unsourced_urls,
 )
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # Total time one summary may spend checking its images. Past it, the images not
 # yet proven to load are dropped rather than shipped unchecked.

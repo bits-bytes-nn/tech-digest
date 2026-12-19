@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 from collections.abc import Callable
@@ -26,7 +27,8 @@ from app.domain.constants import Language, LocalPaths, S3Paths
 from app.domain.crawl import CrawlReport
 from app.domain.newsletter import BuildConfiguration, header_title
 from app.domain.post import Post, get_date_range
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # The intro used when the greeting model fails, in the issue's own language (the
 # renderer's built-in default is English, which read oddly atop a Korean issue).

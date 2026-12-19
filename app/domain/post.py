@@ -1,5 +1,6 @@
 """The article a crawl produces, and the URL and date rules it is held to."""
 
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -11,7 +12,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.domain.constants import DEFAULT_TAGS, MAX_TAGS
 from app.domain.content import visible_text
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # Only these URL schemes may appear in a rendered link (article link, resource
 # links). The summary/link fields ultimately originate from scraped/feed

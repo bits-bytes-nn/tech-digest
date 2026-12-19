@@ -1,3 +1,5 @@
+import logging
+
 from langchain_core.output_parsers import StrOutputParser
 
 from app.application.llm_batching import retry_with_backoff
@@ -5,7 +7,8 @@ from app.application.ports import ChatModelProvider
 from app.application.prompts.prompts import GreetingPrompt, GreetingRevisionPrompt
 from app.domain.constants import Language, LanguageModelId
 from app.domain.text import measure_greeting
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # Output cap for the greeting call. Left unset, the request reserves the model's
 # full output maximum against the tokens-per-minute quota; this leaves ample room

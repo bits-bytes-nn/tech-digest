@@ -1,5 +1,6 @@
 """The operator alarms a run raises, and what triggers each one."""
 
+import logging
 from pathlib import Path
 
 from app.application.delivery import DeliveryOutcome, recipients_filename
@@ -11,7 +12,8 @@ from app.domain.crawl import CrawlReport, SourceHealth
 from app.domain.newsletter import GMAIL_CLIP_BYTES
 from app.domain.post import Post
 from app.domain.summary import MODEL_FAILURE_PREFIXES
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 
 def _publish_alarm(

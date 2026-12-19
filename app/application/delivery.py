@@ -1,5 +1,6 @@
 """Sending the issue: who gets it, and a ledger so a retry never sends twice."""
 
+import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -13,7 +14,8 @@ from app.domain.alarms import validate_emails
 from app.domain.constants import Language, LocalPaths, S3Paths
 from app.domain.newsletter import header_title
 from app.domain.text import mask_emails
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # SES caps this account at 1 message per second (MaxSendRate, checked
 # 2026-10-10; the account is still in the SES sandbox). 0.5s sent at twice

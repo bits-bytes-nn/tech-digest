@@ -27,7 +27,8 @@ from app.domain.post import (
     parse_published_date,
     try_parse_published_date,
 )
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 
 class ScraperConfig:

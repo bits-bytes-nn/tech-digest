@@ -1,10 +1,12 @@
 """Deterministic checks on the short texts a model writes: titles, greetings."""
 
 import json
+import logging
 import re
 
 from app.domain.constants import Language
-from app.logger import logger
+
+logger = logging.getLogger(__name__)
 
 # Typographic marks the model tends to swap for their ASCII forms when it
 # echoes a title back. Equal for comparison only; the feed's mark is kept.
