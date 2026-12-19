@@ -27,6 +27,10 @@ class AutoNamedEnum(str, Enum):
 BATCH_ATTEMPT_TIMEOUT_MINUTES: int = 90
 # Two attempts = one retry, for infrastructure deaths (Spot reclaim, OOM).
 BATCH_ATTEMPTS: int = 2
+# Logged once when a run starts; the stack's missing-run alarm counts it. A
+# start, not the end: scheduled starts fall in the same hour every week, end
+# times do not, and a 7-day window evaluated hourly flaps on a later end.
+RUN_STARTED_LOG_MARKER: str = "RUN_STARTED"
 # A job that cannot be placed is cancelled after this long in RUNNABLE.
 BATCH_RUNNABLE_LIMIT_MINUTES: int = 120
 

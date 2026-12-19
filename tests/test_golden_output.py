@@ -422,3 +422,20 @@ def test_short_answer_stages_cap_their_output(monkeypatch, tmp_path):
     assert min(requested[s] or 0 for s in ("filtering", "greeting", "title-case")) >= (
         4096
     )
+
+
+def test_a_run_logs_its_start_once_for_the_missing_run_alarm(
+    monkeypatch, tmp_path, caplog, propagating_logger
+):
+    """The stack's missing-run alarm counts this line; a run that stops logging
+    it would page every Saturday."""
+    import logging
+
+    from app.domain.constants import RUN_STARTED_LOG_MARKER
+
+    with caplog.at_level(logging.INFO, logger="app"):
+        _run_issue(monkeypatch, tmp_path, Language.KO)
+    started = [
+        r for r in caplog.records if r.getMessage().startswith(RUN_STARTED_LOG_MARKER)
+    ]
+    assert len(started) == 1

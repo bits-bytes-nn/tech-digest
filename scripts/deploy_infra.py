@@ -65,6 +65,7 @@ from app.domain.constants import (
     BATCH_ATTEMPT_TIMEOUT_MINUTES,
     BATCH_ATTEMPTS,
     BATCH_RUNNABLE_LIMIT_MINUTES,
+    RUN_STARTED_LOG_MARKER,
     AppConstants,
     EnvVars,
     SSMParams,
@@ -106,8 +107,8 @@ class NewsletterStack(Stack):
     # unset (the default) a log group never expires, so a weekly job pays storage
     # on logs nobody will read again — and the growth is invisible.
     LOG_RETENTION = logs.RetentionDays.THREE_MONTHS
-    # Counted from the job's RUN_SUMMARY log line; see _create_missing_run_alarm.
-    RUNS_METRIC = "RunsCompleted"
+    # Counted from the job's RUN_STARTED log line; see _create_missing_run_alarm.
+    RUNS_METRIC = "RunsStarted"
 
     def __init__(
         self,
@@ -563,19 +564,22 @@ class NewsletterStack(Stack):
         undelivered.add_alarm_action(cloudwatch_actions.SnsAction(self.topic))
 
     def _create_missing_run_alarm(self) -> None:
-        """Alarm when no run finished in the last 7 days.
+        """Alarm when no run started in the last 7 days.
 
-        Every run that gets as far as its summary logs one ``RUN_SUMMARY`` line,
-        counted by a metric filter. The window is 7 days (the CloudWatch limit
-        and the schedule's interval) with missing data BREACHING, so a schedule
-        that was disabled, a trigger that never fired or a job that never
-        started alarms within the hour after the run was due. The FAILED rule
-        and the schedule DLQ catch the failures this does not.
+        Every run logs one RUN_STARTED line, counted by a metric filter. The
+        window is 7 days (the CloudWatch limit and the schedule's interval) with
+        missing data BREACHING, evaluated hourly on data up to the hour. Counting
+        the start keeps it steady: scheduled starts land in the same hour every
+        week, while an end that moves to a later hour would leave the window
+        empty for an hour. A schedule that was disabled, a trigger that never
+        fired or a job that never started alarms at the first hour mark after
+        the start was due; the FAILED rule catches a run that started and died.
+        A run started by hand also counts.
         """
         namespace = f"{self.project_name}-{self.stage}"
         self.job_log_group.add_metric_filter(
             "RunSummaryMetricFilter",
-            filter_pattern=logs.FilterPattern.literal('"RUN_SUMMARY"'),
+            filter_pattern=logs.FilterPattern.literal(f'"{RUN_STARTED_LOG_MARKER}"'),
             metric_namespace=namespace,
             metric_name=self.RUNS_METRIC,
             metric_value="1",
@@ -585,7 +589,7 @@ class NewsletterStack(Stack):
             "MissingRunAlarm",
             alarm_name=self._get_resource_name("missing-run"),
             alarm_description=(
-                "No newsletter run finished in the last 7 days: the schedule, "
+                "No newsletter run started in the last 7 days: the schedule, "
                 "the trigger or the job did not run."
             ),
             metric=cloudwatch.Metric(

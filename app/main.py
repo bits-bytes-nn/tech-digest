@@ -40,7 +40,14 @@ from app.application.pipeline import (
     process_posts_and_create_newsletter,
 )
 from app.configs import Config
-from app.domain.constants import AppConstants, EnvVars, Language, LocalPaths, SSMParams
+from app.domain.constants import (
+    RUN_STARTED_LOG_MARKER,
+    AppConstants,
+    EnvVars,
+    Language,
+    LocalPaths,
+    SSMParams,
+)
 from app.domain.text import mask_emails
 from app.logger import is_running_in_aws
 from app.paths import APP_DIR, REPO_ROOT
@@ -83,6 +90,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
         recipients = event.get("RECIPIENTS")
         # Resolved once so every stage (filtering, greeting, filenames) agrees.
         language = Language(language_str) if language_str else Language.KO
+        logger.info(
+            "%s end_date=%s language=%s",
+            RUN_STARTED_LOG_MARKER,
+            end_date_str or "default",
+            language.value,
+        )
         posts, date_suffix, filtered_out_posts, crawl_report = fetch_and_filter_posts(
             config,
             PostCollector.from_urls,
