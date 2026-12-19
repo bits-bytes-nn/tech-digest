@@ -66,7 +66,7 @@ def test_the_staged_image_context_holds_no_recipient_list(template, tmp_path_fac
     assert not [p for p in staged if p.name == "__pycache__"]
 
 
-def _synthesize(outdir: Path) -> dict:
+def _synthesize(outdir: Path, **overrides) -> dict:
     import aws_cdk as core
     from aws_cdk.assertions import Template
 
@@ -88,6 +88,7 @@ def _synthesize(outdir: Path) -> dict:
         email_addresses=["sender@example.com"],
         parameters={"end_date": "null", "language": "ko", "recipients": "null"},
         env=core.Environment(account="123456789012", region="ap-northeast-2"),
+        **{"monthly_budget_usd": 60.0, **overrides},
     )
     return Template.from_stack(stack).to_json()
 
@@ -355,3 +356,63 @@ def test_the_cdk_app_needs_the_cli_account(monkeypatch):
     monkeypatch.delenv("CDK_DEFAULT_ACCOUNT", raising=False)
     with pytest.raises(SystemExit):
         deploy_infra.main()
+
+
+def _alarm(template: dict, name_suffix: str) -> dict:
+    [alarm] = [
+        a
+        for a in _resources(template, "AWS::CloudWatch::Alarm")
+        if a["Properties"]["AlarmName"].endswith(name_suffix)
+    ]
+    return alarm["Properties"]
+
+
+def test_a_week_without_a_finished_run_alarms(template):
+    [metric_filter] = _resources(template, "AWS::Logs::MetricFilter")
+    assert metric_filter["Properties"]["FilterPattern"] == '"RUN_SUMMARY"'
+    alarm = _alarm(template, "-missing-run")
+    assert alarm["Period"] == 7 * 24 * 3600
+    assert alarm["ComparisonOperator"] == "LessThanThreshold"
+    assert alarm["Threshold"] == 1
+    # A run that never happened writes no datapoint at all.
+    assert alarm["TreatMissingData"] == "breaching"
+    assert "NewsletterTopic" in json.dumps(alarm["AlarmActions"])
+
+
+def test_an_undelivered_failure_notice_alarms(template):
+    alarm = _alarm(template, "-batch-job-failed-undelivered")
+    assert alarm["MetricName"] == "FailedInvocations"
+    assert alarm["Namespace"] == "AWS/Events"
+
+
+def test_the_topic_requires_tls_and_admits_the_alarms(template):
+    [policy] = _resources(template, "AWS::SNS::TopicPolicy")
+    statements = policy["Properties"]["PolicyDocument"]["Statement"]
+    assert any(
+        s["Effect"] == "Deny"
+        and s.get("Condition", {}).get("Bool", {}).get("aws:SecureTransport") == "false"
+        for s in statements
+    )
+    publishers = {
+        s["Principal"]["Service"]
+        for s in statements
+        if s["Effect"] == "Allow" and "Service" in s.get("Principal", {})
+    }
+    assert publishers == {"events.amazonaws.com", "cloudwatch.amazonaws.com"}
+
+
+def test_spend_is_watched_on_the_project_tag(template):
+    [budget] = _resources(template, "AWS::Budgets::Budget")
+    data = budget["Properties"]["Budget"]
+    assert data["BudgetLimit"] == {"Amount": 60.0, "Unit": "USD"}
+    assert data["CostFilters"] == {"TagKeyValue": ["user:Project$tech-digest"]}
+    [monitor] = _resources(template, "AWS::CE::AnomalyMonitor")
+    assert json.loads(monitor["Properties"]["MonitorSpecification"]) == {
+        "Tags": {"Key": "Project", "Values": ["tech-digest"]}
+    }
+
+
+def test_no_spend_guard_unless_the_stage_configures_one(tmp_path_factory):
+    template = _synthesize(tmp_path_factory.mktemp("cdk"), monthly_budget_usd=None)
+    assert not _resources(template, "AWS::Budgets::Budget")
+    assert not _resources(template, "AWS::CE::AnomalyMonitor")
