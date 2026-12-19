@@ -194,7 +194,9 @@ def _get_recipients(
     root_dir: Path,
     recipients: list[str] | None = None,
 ) -> list[str]:
-    if recipients:
+    # `is not None`: an explicit but empty override must reach nobody, never the
+    # list (the override has already turned the delivery ledger off).
+    if recipients is not None:
         return _unique(validate_emails(recipients))
     filename = recipients_filename(config)
     recipients_path = root_dir / LocalPaths.ASSETS_DIR.value / filename

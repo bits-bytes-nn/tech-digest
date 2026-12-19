@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import botocore.session
+from botocore.config import Config as BotocoreConfig
 
 from app.adapters.aws import (
     S3ObjectStore,
@@ -52,7 +54,9 @@ from app.domain.text import mask_emails
 from app.logger import is_running_in_aws
 from app.paths import APP_DIR, REPO_ROOT
 
-logger = logging.getLogger(__name__)
+# Named, not __name__: run as `python -m app.main` the module is "__main__",
+# whose logger is not a child of the configured "app" logger, so INFO is lost.
+logger = logging.getLogger("app.main")
 
 ROOT_DIR: Path = Path("/tmp") if is_running_in_aws() else REPO_ROOT
 
@@ -65,9 +69,22 @@ def _boto_sessions(config: Config) -> tuple[boto3.Session, boto3.Session]:
     not exist inside the container.
     """
     profile = None if is_running_in_aws() else config.resources.profile_name
+    # S3, SES, SNS and SSM calls are small: bound them explicitly instead of the
+    # 60 s connect/read defaults. The Bedrock session keeps its own client
+    # settings (long reads while a model thinks).
+    aws_calls = botocore.session.get_session()
+    aws_calls.set_default_client_config(
+        BotocoreConfig(
+            connect_timeout=5,
+            read_timeout=30,
+            retries={"mode": "standard", "max_attempts": 3},
+        )
+    )
     return (
         boto3.Session(
-            region_name=config.resources.default_region_name, profile_name=profile
+            region_name=config.resources.default_region_name,
+            profile_name=profile,
+            botocore_session=aws_calls,
         ),
         boto3.Session(
             region_name=config.resources.bedrock_region_name, profile_name=profile
@@ -215,15 +232,17 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
                 )
         return {"statusCode": 200, "body": "Newsletter processed successfully"}
     except Exception as e:
-        logger.error("An error occurred: %s", e, exc_info=True)
+        # An SES or S3 error message can carry a recipient's address.
+        error = mask_emails(str(e))
+        logger.error("An error occurred: %s", error, exc_info=True)
         topic_arn = os.environ.get(EnvVars.TOPIC_ARN.value)
         if is_running_in_aws() and topic_arn:
             send_failure_notification(
                 SnsAlarmPublisher(default_boto_session, topic_arn),
                 config.resources.project_name,
-                str(e),
+                error,
             )
-        return {"statusCode": 500, "body": f"An error occurred: {e}"}
+        return {"statusCode": 500, "body": f"An error occurred: {error}"}
 
 
 def _newsletter_builder(

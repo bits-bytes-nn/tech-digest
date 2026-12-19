@@ -18,6 +18,7 @@ from app.domain.constants import (
     BATCH_ATTEMPTS,
     BATCH_RUNNABLE_LIMIT_MINUTES,
 )
+from app.domain.text import mask_emails
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +228,26 @@ def html_to_text(html: str) -> str:
     return re.sub(r"\x00(\d+)\x00", lambda m: code_blocks[int(m.group(1))], text)
 
 
+# SES errors that hold for the whole account or identity, not one recipient.
+ACCOUNT_WIDE_SES_ERRORS: frozenset[str] = frozenset(
+    {
+        "AccountSendingPausedException",
+        "ConfigurationSetSendingPausedException",
+        "MailFromDomainNotVerifiedException",
+        "AccessDenied",
+        "AccessDeniedException",
+        "UnrecognizedClientException",
+        "InvalidClientTokenId",
+        "ExpiredToken",
+        "ExpiredTokenException",
+    }
+)
+
+
+class MailServiceUnavailableError(RuntimeError):
+    """SES refused the send for a reason no other recipient would escape."""
+
+
 def send_email(
     boto_session: boto3.Session,
     subject: str,
@@ -253,9 +274,6 @@ def send_email(
         msg["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
     else:
         msg["Message-ID"] = make_msgid()
-    for header in ["In-Reply-To", "References"]:
-        if header in msg:
-            del msg[header]
     # Plain text first: in multipart/alternative the last part is the preferred
     # one. Without a text part, spam filters score the message as HTML-only bulk
     # mail and text-only clients show nothing.
@@ -273,8 +291,15 @@ def send_email(
             response["MessageId"],
         )
         return True
-    except (ClientError, BotoCoreError) as e:
-        logger.error("Failed to send email via SES: %s", e)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ACCOUNT_WIDE_SES_ERRORS:
+            # Every recipient would fail the same way: stop the run (exit 1,
+            # FAILED alert) instead of trying each address in turn.
+            raise MailServiceUnavailableError(mask_emails(str(e))) from e
+        logger.error("Failed to send email via SES: %s", mask_emails(str(e)))
+        return False
+    except BotoCoreError as e:
+        logger.error("Failed to send email via SES: %s", mask_emails(str(e)))
         return False
 
 

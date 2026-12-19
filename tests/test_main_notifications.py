@@ -402,6 +402,35 @@ class TestEmailOrchestration:
         assert outcome.attempted == 2
         assert set(outcome.failed) == {"a@example.com", "b@example.com"}
 
+    @pytest.mark.parametrize("override", [[], ["not-an-email"]])
+    def test_an_override_with_no_valid_address_reaches_nobody(
+        self, monkeypatch, tmp_path, override
+    ):
+        """The override turns the ledger off, so falling back to the list here
+        would mail every reader with no duplicate guard."""
+        newsletter = tmp_path / "n.html"
+        newsletter.write_text("<html>body</html>", encoding="utf-8")
+        monkeypatch.setattr(delivery.time, "sleep", lambda *_: None)
+        listed = []
+        monkeypatch.setattr(
+            delivery,
+            "_download_recipients_file",
+            lambda *a, **k: listed.append(a) or True,
+        )
+        mailer = _FakeMailer()
+        outcome = delivery.process_newsletter_emails(
+            newsletter,
+            "2026-07-11",
+            self._Cfg(),
+            _FakeStore(),
+            mailer,
+            Language.KO,
+            tmp_path,
+            recipients=override,
+        )
+        assert listed == []
+        assert outcome.attempted == 0
+
     def test_unreadable_newsletter_reports_all_failed(self, monkeypatch, tmp_path):
         missing = tmp_path / "does-not-exist.html"
         outcome = delivery.process_newsletter_emails(

@@ -17,7 +17,9 @@ from app.domain.constants import AppConstants, SSMParams
 from app.domain.text import mask_emails
 from app.logger import is_running_in_aws
 
-logger = logging.getLogger(__name__)
+# Named, not __name__: run as `python -m app.run_batch` the module is "__main__",
+# whose logger is not a child of the configured "app" logger, so INFO is lost.
+logger = logging.getLogger("app.run_batch")
 
 
 def main(job_prefix: str, **kwargs: Any) -> None:

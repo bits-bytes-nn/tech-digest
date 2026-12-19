@@ -91,6 +91,41 @@ class TestSendEmail:
         ok = send_email(_FakeSession(_Boom()), "s", "a@b.com", ["c@d.com"], "<p>x</p>")
         assert ok is False
 
+    def test_a_rejected_address_is_masked_in_the_log(self, caplog, propagating_logger):
+        class _Rejects:
+            def send_raw_email(self, **kwargs):
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "MessageRejected",
+                            "Message": "Email address is not verified: reader@corp.example",
+                        }
+                    },
+                    "SendRawEmail",
+                )
+
+        ok = send_email(
+            _FakeSession(_Rejects()), "s", "a@b.com", ["reader@corp.example"], "<p>x</p>"
+        )
+        assert ok is False
+        assert "reader@corp.example" not in caplog.text
+        assert "r***@corp.example" in caplog.text
+
+    @pytest.mark.parametrize(
+        "code", ["AccountSendingPausedException", "AccessDenied", "ExpiredToken"]
+    )
+    def test_an_account_wide_refusal_stops_the_run(self, code):
+        """Every recipient would fail the same way; trying each in turn only
+        produced 85 error lines and a run that exited 0."""
+        from app.adapters.aws import MailServiceUnavailableError
+
+        class _Paused:
+            def send_raw_email(self, **kwargs):
+                raise _client_error(code)
+
+        with pytest.raises(MailServiceUnavailableError):
+            send_email(_FakeSession(_Paused()), "s", "a@b.com", ["c@d.com"], "<p>x</p>")
+
     def test_connection_error_returns_false(self):
         # Not a ClientError: once botocore's own retries are spent, a dropped
         # connection surfaces as BotoCoreError, which used to escape and abort
