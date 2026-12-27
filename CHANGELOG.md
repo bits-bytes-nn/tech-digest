@@ -3,6 +3,8 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-28: the second pass over a summary checks it against its source instead of a style list. It was
+  preferred over the unchecked draft on 16 of 23 articles and never lost; the style pass won 2.
 - 2026-12-28: summaries have a 6,000-character limit and no minimum. `scripts/compare_summaries.py`
   judges two versions against the source; it preferred the shorter ones on 14 of 17 decided articles.
 - 2026-12-28: the issue is Korean only. The English prompts, labels and the `--language` option are

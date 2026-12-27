@@ -83,11 +83,8 @@ summarization:
   # filtering model orders the tied posts against each other; off, the filter's
   # impact and then publication time decide.
   editorial_ranking: true
-  # A second pass checks each finished summary against the summarization
-  # prompt's final-check list (one call per article, no thinking). It keeps the
-  # draft if the review added or renamed a section, deleted more than two, lost
-  # code, a table or an image outside a deleted section, or left the length
-  # outside 60-105% of the draft.
+  # A second pass checks each finished summary against its source and corrects
+  # statements that drifted from it (one call per article).
   review_summaries: true
   # Send the relevance filter the article's visible TEXT instead of its raw HTML.
   # Markup is most of a page's tokens (one page: 77,417 chars of HTML around 5,669

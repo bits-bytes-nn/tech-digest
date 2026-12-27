@@ -152,7 +152,7 @@ summarization:
   # max_per_product: 1                   # 필터가 붙인 제품별 같은 캡(선택). 모든 글이
                                          # 한 소스에서 오는 다이제스트용
   editorial_ranking: true                # 컷에 걸친 동점 글을 한 번의 호출로 순서 매김
-  review_summaries: true                 # 완성된 요약을 마지막 점검 목록으로 한 번 더 검토
+  review_summaries: true                 # 완성된 요약을 원문과 한 번 더 대조
 
 newsletter:
   sender: "your-verified-sender@example.com"

@@ -151,7 +151,5 @@ def test_the_real_review_prompt_formats():
     )
     text = messages[-1].content
     assert "{draft}" in text and "{source}" in text and "<summary>" in text
-    # The review sees no one_liner and checks no image URL: those items are the
-    # writer's, and the list is renumbered without them.
-    assert "one_liner" not in text and "src" not in text
-    assert "\n8. " in text and "\n9. " not in text
+    # A correction restores the lost condition; softening every verb is not one.
+    assert "교정이 아닙니다" in text
