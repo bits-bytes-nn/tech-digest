@@ -64,11 +64,13 @@ jobs:
       - name: Audit the image's dependencies
         # The job parses untrusted HTML, feeds and images, so a known
         # vulnerability fails CI. Ignored: orjson advisories with no fixed
-        # release yet (a transitive dependency app code does not call); drop
-        # each id once a fix ships.
+        # release yet (a transitive dependency app code does not call), and
+        # CVE-2026-137940, a crash in Pillow's ImageMath, which nothing here
+        # imports; drop each id once a fix ships.
         run: >-
           uvx --from pip-audit==2.10.1 pip-audit --strict --progress-spinner off
           --path "${{ steps.sitepackages.outputs.purelib }}"
+          --ignore-vuln CVE-2026-137940
           --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 
