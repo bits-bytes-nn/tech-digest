@@ -27,7 +27,7 @@ from app.domain.constants import LanguageModelId
 from app.domain.content import content_html, visible_text
 from app.domain.eval_metrics import is_anchor
 from app.domain.post import Post, product_key
-from app.domain.quality_metrics import KO_LENGTH_BAND, is_korean
+from app.domain.quality_metrics import SUMMARY_MAX_CHARS, is_korean
 from app.domain.summary import (
     FILTER_FAILED,
     FILTER_UNPARSEABLE,
@@ -671,17 +671,17 @@ class Summarizer:
         )
         return reviewed, checked
 
-    # The budget's upper end in visible characters, and how far past it a summary
-    # may run before it is sent back to be shortened.
-    LENGTH_LIMIT: ClassVar[int] = KO_LENGTH_BAND[1]
+    # How far past the limit a summary may run before it is sent back to be
+    # shortened.
+    LENGTH_LIMIT: ClassVar[int] = SUMMARY_MAX_CHARS
     LENGTH_TOLERANCE: ClassVar[float] = 1.1
 
     def _length(self, summary_html: str) -> int:
         return len(visible_text(summary_html))
 
-    # The length a shortening aims for: the middle of the band, so a rewrite
-    # that undershoots its target still lands under the limit.
-    LENGTH_TARGET: ClassVar[int] = sum(KO_LENGTH_BAND) // 2
+    # The length a shortening aims for: well below the limit, because a rewrite
+    # usually cuts less than it is asked to.
+    LENGTH_TARGET: ClassVar[int] = 5000
     # Two rounds at most: without thinking, one rewrite cut a quarter of the
     # excess at best (2026-12-12: 7,565 -> 7,329), and each round is one call.
     MAX_SHORTENING_ROUNDS: ClassVar[int] = 2
@@ -768,10 +768,10 @@ class Summarizer:
     # decodes it once, and a second decode turned "List&lt;String&gt;" into
     # "List" on the card.
     SUMMARY_TEXT_TAGS: ClassVar[list[str]] = ["tags"]
-    # A real summary is thousands of characters. A refusal, a "too short to summarize" reply or a
-    # repair that wrapped either of them in tags is a sentence or two. The floor
-    # sits far below the band so a terse but genuine summary still ships.
-    MIN_SUMMARY_SHARE: ClassVar[float] = 0.3
+    # A refusal, a "too short to summarize" reply or a repair that wrapped either of
+    # them in tags is a sentence or two; the gate lets no article under 600
+    # characters through, so even a terse summary is longer than this.
+    MIN_SUMMARY_CHARS: ClassVar[int] = 400
 
     def _unusable_summary(self, summary_html: str) -> str | None:
         """Why this summary must not ship, or None if it may.
@@ -781,9 +781,8 @@ class Summarizer:
         was published as an article card.
         """
         text = visible_text(summary_html)
-        minimum = int(KO_LENGTH_BAND[0] * self.MIN_SUMMARY_SHARE)
-        if len(text) < minimum:
-            return f"{len(text)} visible chars, below {minimum}"
+        if len(text) < self.MIN_SUMMARY_CHARS:
+            return f"{len(text)} visible chars, below {self.MIN_SUMMARY_CHARS}"
         return None if is_korean(text) else "not written in Korean"
 
     def _finalize_summary(self, post: Post, summary_html: str) -> str:

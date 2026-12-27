@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from app.domain.quality_metrics import (
-    KO_LENGTH_BAND,
+    SUMMARY_MAX_CHARS,
     QualityReport,
     cliche_hits,
     evaluate_summary,
@@ -126,16 +126,15 @@ class TestDistinctiveness:
 
 
 class TestLength:
-    def test_in_band_scores_full(self):
-        low, _ = KO_LENGTH_BAND
-        result = evaluate_summary("a", _summary("가" * (low // 2 + 100)))
-        assert result.length_score == 1.0
+    @pytest.mark.parametrize("chars", [600, SUMMARY_MAX_CHARS // 2])
+    def test_a_short_summary_is_not_penalised(self, chars):
+        # A short article deserves a short summary; lost depth is judged against
+        # the source (scripts/compare_summaries.py), not by length.
+        assert evaluate_summary("a", "<p>" + "가" * chars + "</p>").length_score == 1.0
 
-    def test_gutted_summary_scores_low(self):
-        """The regression that prompted this rubric: a summary cut to ~2,500
-        characters lost technical depth the clip limit never required."""
-        result = evaluate_summary("a", _summary("가" * 600))
-        assert result.length_score < 0.7
+    def test_running_over_the_limit_is_penalised(self):
+        result = evaluate_summary("a", "<p>" + "가" * (SUMMARY_MAX_CHARS * 2) + "</p>")
+        assert result.length_score < 0.1
 
 
 class TestLede:
@@ -354,12 +353,11 @@ class TestReport:
 class TestRubricMatchesThePrompt:
     """The rubric's targets and the prompt's stated numbers must not drift."""
 
-    def test_length_band_matches_the_korean_prompt(self):
+    def test_the_limit_matches_the_prompt(self):
         from app.application.prompts.prompts import SummarizationPrompt
 
         template = SummarizationPrompt.human_prompt_template
-        low, high = KO_LENGTH_BAND
-        assert f"{low:,}~{high:,}자" in template
+        assert f"최대 {SUMMARY_MAX_CHARS:,}자" in template
 
     def test_lede_band_matches_the_korean_prompt(self):
         from app.application.prompts.prompts import SummarizationPrompt

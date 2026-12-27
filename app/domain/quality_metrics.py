@@ -15,7 +15,7 @@ The dimensions map one-to-one onto prompt rules:
 ============================  ==================================================
 dimension                     prompt rule it measures
 ============================  ==================================================
-``length``                    the 4,000-6,000 visible-character budget
+``length``                    at most 6,000 visible characters
 ``structure``                 required sections, no subsection headers
 ``register``                  "모든 문장을 합니다체로 통일" (no 한다체 mixing)
 ``terminal_colon``            "Korean sentences end with a period, never a colon"
@@ -57,7 +57,9 @@ from bs4 import BeautifulSoup
 # Targets, mirroring app/application/prompts/prompts.py. Keep the two in step; the
 # tests assert the prompt states the same numbers.
 # --------------------------------------------------------------------------- #
-KO_LENGTH_BAND: tuple[int, int] = (4000, 6000)
+# The most visible characters a summary may have. There is no minimum: a short
+# article deserves a short summary.
+SUMMARY_MAX_CHARS: int = 6000
 # The UPPER bound is derived from the card layout: at the lede's font size an
 # 800px card fits roughly 50 Korean characters per line, and the lede must not run
 # past two lines. The lower bound only has to reject something that is not a lede
@@ -461,12 +463,9 @@ class SummaryQuality:
     # -- individual dimensions ------------------------------------------------
     @property
     def length_score(self) -> float:
-        low, high = KO_LENGTH_BAND
-        if low <= self.length <= high:
-            return 1.0
-        # Linear falloff, so "slightly short" is distinguishable from "gutted".
-        distance = low - self.length if self.length < low else self.length - high
-        return max(0.0, 1.0 - distance / low)
+        # Linear falloff, so "slightly long" is distinguishable from "twice as long".
+        over = max(0, self.length - SUMMARY_MAX_CHARS)
+        return max(0.0, 1.0 - over / SUMMARY_MAX_CHARS)
 
     @property
     def structure_score(self) -> float:
