@@ -100,7 +100,7 @@ class LanguageModelInfo(BaseModel):
     # What turns thinking off on a ``thinks_when_omitted`` model, because it is
     # not the same everywhere: Sonnet 5, Opus 5 and Haiku 5.5 take
     # thinking.type="disabled", Sonnet 5.5 rejects that and takes "between_tools"
-    # instead, and Opus 5.5 and Fable 5.1 have no off switch at all (None) — for
+    # instead, and Opus 5.5, both 5.6 models and Fable have no off switch (None) — for
     # those, output_config.effort is the only depth control left.
     #
     # On the OpenAI dialect the off switch is a reasoning effort rather than a
@@ -213,6 +213,28 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
         thinking_off_type="between_tools",
     ),
     LanguageModelId.CLAUDE_V5_5_OPUS: LanguageModelInfo(
+        context_window_size=1000000,
+        max_output_tokens=64000,
+        supports_prompt_caching=True,
+        supports_thinking=True,
+        supports_sampling_params=False,
+        uses_adaptive_thinking=True,
+        thinks_when_omitted=True,
+    ),
+    # Sonnet 5.6 (probed 2026-12-27, us-west-2) follows Opus 5.5, not Sonnet 5.5: it
+    # rejects both "disabled" and "between_tools", so it has no off switch. Opus 5.6
+    # refuses every request over the account's data retention mode, as Fable does,
+    # so its contract comes from its model card. Both default to effort "medium".
+    LanguageModelId.CLAUDE_V5_6_SONNET: LanguageModelInfo(
+        context_window_size=1000000,
+        max_output_tokens=64000,
+        supports_prompt_caching=True,
+        supports_thinking=True,
+        supports_sampling_params=False,
+        uses_adaptive_thinking=True,
+        thinks_when_omitted=True,
+    ),
+    LanguageModelId.CLAUDE_V5_6_OPUS: LanguageModelInfo(
         context_window_size=1000000,
         max_output_tokens=64000,
         supports_prompt_caching=True,
@@ -730,7 +752,8 @@ class BedrockLanguageModelFactory:
         # self-moderates how much it thinks. Depth is optionally steered via
         # output_config.effort ("low"|"medium"|"high"|"xhigh"|"max") rather than
         # a token budget. Omitting effort uses the model default, which is not the
-        # same everywhere: "medium" on Opus 5.5 and Haiku 5.5, "high" elsewhere.
+        # same everywhere: "medium" on Opus 5.5, Haiku 5.5 and the 5.6 models, "high"
+        # elsewhere.
         think_config: dict[str, Any] = {"thinking": {"type": "adaptive"}}
         effort = kwargs.get("effort")
         if effort:

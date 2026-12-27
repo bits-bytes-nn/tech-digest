@@ -173,7 +173,7 @@ class Summarizer:
             # score-ranked top-N cut unstable. Acceptable if you want deeper
             # reasoning, but be aware inclusion is no longer reproducible.
             # Models without sampling controls are non-deterministic with or
-            # without this switch (and Opus 5.5 and Fable 5.1 think either way), so
+            # without this switch (and Opus 5.5, the 5.6 models and Fable think either way), so
             # the temperature claim would be false for them.
             if model_info.supports_sampling_params:
                 logger.warning(
@@ -279,7 +279,8 @@ class Summarizer:
         )
         # Same model, no thinking: cutting a finished draft to length needs no
         # analysis, and with thinking on, one shortening call produced 11,643 and
-        # 15,751 output tokens in two prod runs — more than any summary. Its own
+        # 15,751 output tokens in two prod runs — more than any summary. Sonnet 5.6
+        # has no off switch and thinks here at its default effort. Its own
         # stage keeps those tokens apart from summarization's in the usage log.
         shortening_llm = self.llm_factory.get_model(
             model_id=model_id,

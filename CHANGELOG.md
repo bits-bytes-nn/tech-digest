@@ -3,6 +3,9 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-27: Claude Sonnet 5.6 and Opus 5.6 are in the model catalog, and summaries move from
+  Sonnet 5.5 to Sonnet 5.6. The Korean prompt now says which terms may stay in English. Opus 5.6 is
+  selectable but refused until the account's Bedrock data retention mode allows it.
 - 2026-12-20: Dependabot proposes digest updates of the Ubuntu 24.04 base only, not new releases;
   the CI image build retries once after a registry error (anonymous pulls from public.ecr.aws hit 429).
 - 2026-12-19: review round 1.

@@ -32,7 +32,7 @@
     <mxCell id="n4" value="&lt;b&gt;Editorial ranking&lt;/b&gt;&lt;br&gt;one listwise call to the filter model,&lt;br&gt;only when a (score, impact) tie&lt;br&gt;has more posts than slots left" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#545B64;dashed=1;fontSize=11;fontColor=#232F3E;align=left;spacingLeft=10;" vertex="1" parent="1">
       <mxGeometry x="850" y="495" width="270" height="100" as="geometry"/>
     </mxCell>
-    <mxCell id="s5" value="&lt;b&gt;5. Summarize&lt;/b&gt;  Bedrock · Claude Sonnet 5.5&lt;br&gt;HTML summary + one-liner + tags + links&lt;br&gt;a failed summary is replaced by the next-ranked post" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E6F6F3;strokeColor=#01A88D;strokeWidth=2;fontSize=13;fontColor=#04594B;arcSize=12;" vertex="1" parent="1">
+    <mxCell id="s5" value="&lt;b&gt;5. Summarize&lt;/b&gt;  Bedrock · Claude Sonnet 5.6&lt;br&gt;HTML summary + one-liner + tags + links&lt;br&gt;a failed summary is replaced by the next-ranked post" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E6F6F3;strokeColor=#01A88D;strokeWidth=2;fontSize=13;fontColor=#04594B;arcSize=12;" vertex="1" parent="1">
       <mxGeometry x="330" y="630" width="460" height="90" as="geometry"/>
     </mxCell>
     <mxCell id="n5" value="&lt;b&gt;Review pass&lt;/b&gt; checklist rewrite, kept only&lt;br&gt;if sections, media and length hold&lt;br&gt;&lt;b&gt;Length fit&lt;/b&gt; over the limit → shorten&lt;br&gt;to the band midpoint, up to 2 rounds" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#01A88D;dashed=1;fontSize=11;fontColor=#04594B;align=left;spacingLeft=10;" vertex="1" parent="1">

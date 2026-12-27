@@ -258,7 +258,7 @@ tech-digest/
 - `included_topics` / `excluded_topics`: 필터의 방향을 미세 조정합니다.
 - `filtering_model_id` / `summarization_model_id` / `greeting_model_id`: 단계별
   Bedrock 모델 ID(Claude 또는 GPT). **세 값 모두 필수이고 기본값이 없습니다.** 템플릿과
-  배포된 두 스테이지는 GPT-6.2 Sol / Sonnet 5.5 / Haiku 5.5를 씁니다(필터 모델을 고른 이유는 §9).
+  배포된 두 스테이지는 GPT-6.2 Sol / Sonnet 5.6 / Haiku 5.5를 씁니다(필터 모델을 고른 이유는 §9).
   `greeting_model_id`는 카드 제목 Title Case 정리(§12)에도 쓰입니다.
 - `filtering_enable_thinking` / `summarization_enable_thinking`(기본 False): 해당
   단계에서 확장 사고(extended thinking)를 켭니다.
@@ -331,7 +331,7 @@ tech-digest/
 - `FilteringCriteria`. `ALL` 또는 `AMAZON`. 필터링 프롬프트를 고를 때 씁니다.
 - `Language`. `EN` 또는 `KO`. 요약과 인사말의 언어를 정합니다.
 - `LanguageModelId`. Bedrock 모델 ID 카탈로그입니다. Claude
-  (**Opus 5.5**, **Sonnet 5.5**, **Haiku 5.5**, **Fable 5.2 / 5.1**, Opus 5, Sonnet 5,
+  (**Opus 5.6 / 5.5**, **Sonnet 5.6 / 5.5**, **Haiku 5.5**, **Fable 5.2 / 5.1**, Opus 5, Sonnet 5,
   Opus 4.5/4.6/4.7/4.8, Sonnet 4.6, Haiku 4.5)와 OpenAI **GPT-6.3 Astra**, **GPT-6.2 Sol / Astra**,
   **GPT-6.1 Sol / Terra**, **GPT-6 Sol / Luna / Astra**가 들어 있습니다.
   새 모델을 추가할 때는 여기와 `adapters/bedrock.py`의 `_LANGUAGE_MODEL_INFO` **양쪽에**
@@ -722,26 +722,26 @@ Claude 5 세대에는 사고를 끄는 방법을 나타내는 플래그가 두 �
 Converse로 직접 호출해 확인한 값입니다.
 
 - `thinks_when_omitted`. 요청에 `thinking` 필드가 없어도 적응형 사고를 하는
-  모델입니다. Sonnet 5·Opus 5와 5.5 세대, Fable 5.1이 여기에 해당합니다. 적응형
+  모델입니다. Sonnet 5·Opus 5와 5.5·5.6 세대, Fable 5.1·5.2가 여기에 해당합니다. 적응형
   전용인 Opus 4.7/4.8은 필드를 빼면 사고하지 않습니다. 그래서 이 표시가 있는 모델에서는
   필드를 빼는 것으로는 사고를 끌 수 없습니다.
 - `thinking_off_type`. 위 모델에서 사고를 끄는 값이 모델마다 다릅니다. Sonnet 5,
   Opus 5, Haiku 5.5는 `thinking.type="disabled"`를 받습니다. Sonnet 5.5는
   `disabled`를 400으로 거부하고 오류 메시지에서 `between_tools`를 대신 쓰라고
-  알려 줍니다. Opus 5.5는 둘 다 거부하고, Fable 5.1은 모델 카드에 "끌 수 없다"고
-  적혀 있어 `None`입니다. 팩토리는 `*_enable_thinking=False`일 때 이 값을 보내고
+  알려 줍니다. Opus 5.5와 Sonnet 5.6은 둘 다 거부하고, Opus 5.6과 Fable 5.1은 모델
+  카드에 "끌 수 없다"고 적혀 있어 `None`입니다. 팩토리는 `*_enable_thinking=False`일 때 이 값을 보내고
   effort는 뺍니다. 조절할 사고가 남지 않았고, Haiku 5.5는 `disabled`와 effort
   `max`를 함께 보내면 거부하기 때문입니다. 끄는 방법이 없는 모델에는 effort만
-  보냅니다. effort를 비워 두면 모델 기본값을 쓰는데, Opus 5.5와 Haiku 5.5는
+  보냅니다. effort를 비워 두면 모델 기본값을 쓰는데, Opus 5.5, Haiku 5.5, 5.6 세대는
   `medium`, 나머지는 `high`입니다.
 
-Fable 5.1과 5.2는 요청 형식과 상관없이 계정의 Bedrock 데이터 보존 모드가 `aws_review`가
+Opus 5.6과 Fable 5.1·5.2는 요청 형식과 상관없이 계정의 Bedrock 데이터 보존 모드가 `aws_review`가
 아니면 모든 호출을 `ValidationException`("data retention mode 'default' is not
 available for this model")으로 거부합니다. 프롬프트를 AWS 검토용으로 보존하는 데
 동의하는 계정 단위 결정이라 코드에서 다루지 않습니다.
 
-Opus 5.5, Sonnet 5.5, Fable 5.1은 강제 도구 호출(`tool_choice`의 `any` 또는 특정
-도구)도 400으로 거부합니다(Opus 5.5·Sonnet 5.5는 직접 확인). 지금 파이프라인은
+Opus 5.5, Sonnet 5.5, 5.6 세대, Fable 5.1은 강제 도구 호출(`tool_choice`의 `any` 또는 특정
+도구)도 400으로 거부합니다(Opus 5.5·Sonnet 5.5는 직접 확인, 5.6 세대는 모델 카드 기준). 지금 파이프라인은
 `with_structured_output`이나 `bind_tools`를 쓰지 않으므로 이를 위한 플래그는 두지
 않습니다. langchain_aws는 도구를 강제하지 않으면 텍스트 답변을 조용히 `None`으로 파싱하므로,
 도구 호출을 도입할 때 이 제약을 함께 다뤄야 합니다.
