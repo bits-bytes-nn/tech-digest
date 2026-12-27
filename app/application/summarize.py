@@ -292,7 +292,7 @@ class Summarizer:
             | shortening_llm
             | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
         )
-        # The checklist review edits a finished draft like the shortener does,
+        # The source check edits a finished draft like the shortener does,
         # so it runs the same way: same model, no thinking, its own stage.
         if self.settings.review_summaries:
             self.reviewer = (
@@ -617,14 +617,14 @@ class Summarizer:
                 self.filtered_out_posts.append((post, f"{SUMMARY_INVALID}: {e}"))
         return succeeded
 
-    # How much of the draft's visible text a review may remove before it reads
-    # as a rewrite rather than a correction, and how much it may add.
-    REVIEW_LENGTH_RANGE: ClassVar[tuple[float, float]] = (0.6, 1.05)
+    # A correction barely changes the length (0.98-1.02 over 23 articles); past this
+    # range the answer is a rewrite.
+    REVIEW_LENGTH_RANGE: ClassVar[tuple[float, float]] = (0.8, 1.1)
 
     def _review(
         self, post: Post, output: SummaryOutput, finalized: str
     ) -> tuple[SummaryOutput, str]:
-        """The summary after one checklist review, or as it was.
+        """The summary after one check against its source, or as it was.
 
         The review may delete and rephrase sentences, and drop a section left
         empty. A result that lost a code block, table or image, gained a section,

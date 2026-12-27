@@ -157,7 +157,7 @@ summarization:
   # max_per_product: 1                   # the same cap per product the filter names;
                                          # for a digest whose posts share one source
   editorial_ranking: true                # one extra call orders posts tied at the cut
-  review_summaries: true                 # a second pass checks each summary's final-check list
+  review_summaries: true                 # a second pass checks each summary against its source
 
 newsletter:
   sender: "your-verified-sender@example.com"

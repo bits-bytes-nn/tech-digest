@@ -1,4 +1,3 @@
-import re
 from abc import ABC
 from dataclasses import dataclass
 from typing import ClassVar
@@ -487,10 +486,9 @@ the same or nearly the same score, and only {slots} of them fit in this week's i
 <ranking>id, id, ...</ranking>"""
 
 
-# The slips that most often survived into published issues. The summarizer
-# checks its own draft against them, and a separate review pass checks the
-# finished draft again (SummaryReviewPrompt): the self-check alone left one in
-# 7 of 8 issues (2026-10-24..12-12).
+# The slips that most often survived into published issues; the summarizer checks
+# its own draft against them. Whether the draft is true to its source is a separate
+# pass (SummaryReviewPrompt).
 _FINAL_CHECK: str = """1. 📊 섹션의 숫자를 하나씩 보세요. 📌·🔄·🛠️에도 같은 숫자가 있으면 📊에 남기고 앞쪽은 "지연을
    줄입니다"처럼 말로 바꾸세요. 📊 표에 넣은 값은 표 앞뒤 문장에서도 다시 쓰지 마세요. 그다음 원문에 없는
    비즈니스 함의, 직접 세거나 계산한 수·비율, 전망을 담은 📊 문장을 지우세요.
@@ -518,23 +516,6 @@ _FINAL_CHECK: str = """1. 📊 섹션의 숫자를 하나씩 보세요. 📌·�
    이득만 따로 쓰지 마세요.
 
 """
-
-
-# The review pass sees the summary body only: one_liner is not in it, and
-# image URLs are checked by code (strip_unsourced_images), so those two items
-# are the writer's alone.
-_WRITER_ONLY_ITEMS: tuple[int, ...] = (4, 5)
-
-
-def _review_check() -> str:
-    """``_FINAL_CHECK`` without the writer-only items, renumbered."""
-    items = re.split(r"(?m)^(?=\d+\. )", _FINAL_CHECK)
-    kept = [
-        item.split(". ", 1)[1]
-        for item in items
-        if item.strip() and int(item.split(".", 1)[0]) not in _WRITER_ONLY_ITEMS
-    ]
-    return "".join(f"{n}. {text}" for n, text in enumerate(kept, 1))
 
 
 class SummarizationPrompt(BasePrompt):
@@ -738,36 +719,38 @@ English]</urls>"""
 
 
 class SummaryReviewPrompt(BasePrompt):
-    """Check a finished summary against the final-check list, as a separate pass.
+    """Check a finished summary against its source and correct what drifted.
 
-    The summarizer runs the same list over its own draft, and the slips still
-    shipped in 7 of 8 issues: one call that writes and checks is weaker than a
-    second call that only checks. The source is included so the review can tell
-    a stated limitation from an omission note.
+    The errors that reach readers are rarely wrong numbers. They are statements
+    that lost a condition or a hedge, or grew from one case to all of them, which
+    the writer does not see in its own draft.
     """
 
     input_variables: list[str] = ["summary", "post"]
     output_variables: list[str] = ["summary"]
-    system_prompt_template: str = """You are the copy editor of a technical newsletter. You correct a
-finished article summary against a checklist and change nothing the checklist does not cover."""
-
-    human_prompt_template: str = (
-        """아래는 원문과 그 원문으로 쓴 요약입니다. 점검 항목을 하나씩 요약에 적용하고, 항목에
-걸리는 곳만 고치세요.
+    system_prompt_template: str = """You are the fact checker of a technical newsletter. You compare
+a finished article summary with its source and correct only what the source does not support."""
+    human_prompt_template: str = """아래는 원문과 그 원문으로 쓴 한국어 요약입니다. 요약의 문장을 하나씩 원문과 대조해,
+원문과 뜻이 달라진 곳만 고치세요.
 
 <post>{post}</post>
 
 <draft>{summary}</draft>
 
-**점검 항목:**
-"""
-        + _review_check()
-        + """
-그 밖의 문장, 측정값, 코드 블록, 표, 이미지, 섹션 구성과 순서, HTML 마크업, 문체(합니다체)는 그대로
-두세요. 원문에 없는 내용은 더하지 마세요. 고칠 곳이 없으면 초안을 그대로 출력하세요.
+**뜻이 달라졌다고 보는 경우:**
+1. 숫자, 단위, 이름, 날짜, 지표의 의미가 원문과 다릅니다(건수를 금액으로 쓰는 등).
+2. 특정 조건, 예시, 일부 대상에만 해당하는 내용을 전체에 해당하는 것처럼 썼습니다.
+3. 원문이 최대치, 빈도, 조건, 목표로 밝힌 것("up to", "often", "if", "aims to")을 항상 그렇다고 썼습니다.
+4. 원문에 없는 이유, 인과 관계, 계획, 평가를 덧붙였습니다.
+5. 회사나 고객의 주장을 확인된 사실처럼 썼거나, 이득만 쓰고 원문이 함께 밝힌 대가를 뺐습니다.
 
-**OUTPUT:** <summary>[점검한 요약]</summary>만 출력."""
-    )
+걸리는 문장만 원문에 맞게 가장 짧게 고치고, 근거가 전혀 없으면 지우세요. 빠진 조건은 그 조건을 써서
+바로잡으세요. 문장 끝을 "~할 수 있습니다"로 바꿔 흐리는 것은 교정이 아닙니다. 제품이 하는 일을 서술한
+문장("요청을 검사합니다")은 원문에 "can"이 있어도 그대로 둡니다. 뜻이 같은 의역과 널리 알려진 용어의 설명도
+그대로 두세요. 문체는 다듬지 말고, 그 밖의 문장, 측정값, 코드 블록, 표, 이미지, 섹션 구성과 순서, HTML
+마크업도 그대로 두세요. 고칠 곳이 없으면 초안을 그대로 출력하세요.
+
+**OUTPUT:** <summary>[확인한 요약]</summary>만 출력."""
 
 
 class SummaryLengthPrompt(BasePrompt):
