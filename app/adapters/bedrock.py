@@ -185,13 +185,11 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
     # calls are not streamed. Effort defaults to "medium" on Opus 5.5 and Haiku
     # 5.5 ("high" on the others) when thinking_effort is left unset.
     #
-    # Fable 5.1 and 5.2 additionally refuse EVERY request with a ValidationException
-    # ("data retention mode 'default' is not available for this model") until
-    # the account's Bedrock data retention mode is set to aws_review. That is an
-    # account-level data-handling decision, not something a request can carry,
-    # so the registry entries exist but the models are unusable by default. For
-    # the same reason Fable 5.2's contract could not be probed (2026-12-17); it is
-    # registered with Fable 5.1's.
+    # Fable 5.1, Fable 5.2 and Opus 5.6 refuse EVERY request with a
+    # ValidationException ("data retention mode 'default' is not available for this
+    # model") unless the account's Bedrock data retention mode in the calling region
+    # is aws_review. That is an account setting, not something a request can carry
+    # (docs/operations.md).
     LanguageModelId.CLAUDE_V5_5_HAIKU: LanguageModelInfo(
         context_window_size=1000000,
         max_output_tokens=64000,
@@ -221,10 +219,9 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
         uses_adaptive_thinking=True,
         thinks_when_omitted=True,
     ),
-    # Sonnet 5.6 (probed 2026-12-27, us-west-2) follows Opus 5.5, not Sonnet 5.5: it
-    # rejects both "disabled" and "between_tools", so it has no off switch. Opus 5.6
-    # refuses every request over the account's data retention mode, as Fable does,
-    # so its contract comes from its model card. Both default to effort "medium".
+    # Sonnet 5.6 and Opus 5.6 (probed 2026-12-27, us-west-2) follow Opus 5.5, not
+    # Sonnet 5.5: both reject "disabled" and "between_tools", so they have no off
+    # switch. Both default to effort "medium".
     LanguageModelId.CLAUDE_V5_6_SONNET: LanguageModelInfo(
         context_window_size=1000000,
         max_output_tokens=64000,

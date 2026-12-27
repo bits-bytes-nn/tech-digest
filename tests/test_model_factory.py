@@ -558,10 +558,7 @@ NEW_GENERATION = [
 # What turns thinking off, per model that thinks when the field is omitted.
 # Measured against Bedrock (Converse, us-west-2) on 2026-10-10: Sonnet 5.5 400s on
 # "disabled" and names "between_tools" in the error; Opus 5.5 400s on both;
-# Fable 5.1's model card says thinking "cannot be disabled" (5.2 is assumed to
-# match: the account's data-retention mode refuses every request to it).
-# Sonnet 5.6 400s on both (2026-12-27); Opus 5.6 is refused like Fable, and its
-# model card says thinking "cannot be disabled".
+# Sonnet 5.6, Opus 5.6, Fable 5.1 and Fable 5.2 400 on both (2026-12-27).
 THINKING_OFF = {
     LanguageModelId.CLAUDE_V5_SONNET: {"type": "disabled"},
     LanguageModelId.CLAUDE_V5_OPUS: {"type": "disabled"},

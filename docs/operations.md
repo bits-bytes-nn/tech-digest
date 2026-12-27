@@ -13,6 +13,20 @@
 - stage 설정(`app/configs/config-<stage>.yaml`)은 gitignore 대상이고 이미지에 구워집니다. 로컬에서
   고친 설정이 그대로 배포됩니다.
 
+### Bedrock 데이터 보존 모드
+
+운영 계정의 us-west-2는 `aws_review`입니다. Opus 5.6과 Fable 5.x는 이 모드여야 호출됩니다. 이 모델들에
+보낸 입력과 출력은 AWS가 최대 30일 보관하고, 표시된 내용은 AWS가 사람을 통해 검토할 수 있습니다.
+모델 제공사에는 전달되지 않으며, 검토를 요구하지 않는 모델의 처리 방식은 바뀌지 않습니다. 설정은
+계정과 리전 단위라 같은 계정의 다른 워크로드에도 적용됩니다.
+
+```bash
+aws bedrock get-account-data-retention --profile <profile> --region us-west-2
+aws bedrock put-account-data-retention --mode aws_review --profile <profile> --region us-west-2
+```
+
+되돌리려면 `--mode inherit`로 설정합니다. 그러면 위 모델들은 다시 모든 호출을 거부합니다.
+
 ## 배포
 
 1. 변경을 커밋합니다. 합성 로그에 `Uncommitted changes under app/` 경고가 보이면 멈추고 커밋부터
