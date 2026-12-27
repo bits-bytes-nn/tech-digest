@@ -792,8 +792,6 @@ class NewsletterStack(Stack):
                 "app.main",
                 "--end-date",
                 "Ref::end_date",
-                "--language",
-                "Ref::language",
                 "--recipients",
                 "Ref::recipients",
             ],
@@ -835,8 +833,6 @@ class NewsletterStack(Stack):
             "NewsletterEventRule",
             schedule=events.Schedule.expression(cron_expression),
             description="Event rule to trigger Newsletter batch",
-            # The scheduled run's language is carried in the job parameters, not
-            # the rule name — don't bake a fixed "-ko" into the resource name.
             rule_name=self._get_resource_name("batch"),
         )
         rule.add_target(target)
@@ -926,7 +922,6 @@ def main() -> None:
 
         parameters = {
             "end_date": AppConstants.NULL_STRING,
-            "language": "ko",
             "recipients": AppConstants.NULL_STRING,
         }
 

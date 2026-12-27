@@ -110,12 +110,6 @@ if __name__ == "__main__":
         help="Base date for newsletter content (YYYY-MM-DD)",
     )
     parser.add_argument(
-        "--language",
-        type=str,
-        default=None,
-        help="Language for the newsletter (e.g., 'ko', 'en')",
-    )
-    parser.add_argument(
         "--recipients",
         type=str,
         nargs="+",
@@ -151,7 +145,6 @@ if __name__ == "__main__":
         main(
             "newsletter",
             end_date=args.end_date,
-            language=args.language,
             recipients=recipients,
         )
     except Exception as e:

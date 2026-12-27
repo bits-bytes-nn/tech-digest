@@ -86,7 +86,7 @@ def _synthesize(outdir: Path, **overrides) -> dict:
         s3_prefix=config.resources.s3_prefix,
         cron_expression=config.resources.cron_expression,
         email_addresses=["sender@example.com"],
-        parameters={"end_date": "null", "language": "ko", "recipients": "null"},
+        parameters={"end_date": "null", "recipients": "null"},
         env=core.Environment(account="123456789012", region="ap-northeast-2"),
         **{"monthly_budget_usd": 60.0, **overrides},
     )

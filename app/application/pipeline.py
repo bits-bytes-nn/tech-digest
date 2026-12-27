@@ -23,19 +23,17 @@ from app.application.ports import (
 from app.application.summarize import Summarizer, SummarizerSettings
 from app.application.title_case import TitleCaser
 from app.configs import Config
-from app.domain.constants import Language, LocalPaths, S3Paths
+from app.domain.constants import LocalPaths, S3Paths
 from app.domain.crawl import CrawlReport
 from app.domain.newsletter import BuildConfiguration, header_title
 from app.domain.post import Post, get_date_range
 
 logger = logging.getLogger(__name__)
 
-# The intro used when the greeting model fails, in the issue's own language (the
-# renderer's built-in default is English, which read oddly atop a Korean issue).
-FALLBACK_INTRO: Final[dict[Language, str]] = {
-    Language.KO: "이번 주 AI 기술 블로그에서 눈여겨볼 글을 골라 요약했습니다.",
-    Language.EN: "Here are this week's AI tech blog posts worth your time, summarized.",
-}
+# The intro used when the greeting model fails.
+FALLBACK_INTRO: Final[str] = (
+    "이번 주 AI 기술 블로그에서 눈여겨볼 글을 골라 요약했습니다."
+)
 
 
 def fetch_and_filter_posts(
@@ -44,7 +42,6 @@ def fetch_and_filter_posts(
     models: Callable[[], ChatModelProvider],
     image_probe: ImageProbe,
     end_date_str: str | None = None,
-    language: Language = Language.KO,
 ) -> tuple[list[Post], str, list[tuple[Post, str]], CrawlReport]:
     start_date, end_date = get_date_range(end_date_str, config.scraping.days_back)
     logger.info(
@@ -76,7 +73,6 @@ def fetch_and_filter_posts(
             config.summarization.model_dump()
             | {
                 "min_content_length": config.scraping.min_content_length,
-                "language": language,
             }
         ),
         image_probe,
@@ -101,7 +97,6 @@ def process_posts_and_create_newsletter(
     models: Callable[[], ChatModelProvider],
     make_builder: Callable[[Path, Path], NewsletterBuilderPort],
     root_dir: Path,
-    language: Language = Language.KO,
     archive_suffix: str = "",
 ) -> Path:
     """Build the issue and archive it in the store, under ``archive_suffix`` if
@@ -109,7 +104,7 @@ def process_posts_and_create_newsletter(
     _title_case_titles(posts, config, models)
     inputs_dir = _prepare_and_save_posts(posts, date_suffix, root_dir)
     first_section_intro = _generate_greeting(
-        posts, date_suffix, config, models, language, root_dir
+        posts, date_suffix, config, models, root_dir
     )
     outputs_dir = root_dir / LocalPaths.OUTPUTS_DIR.value
     outputs_dir.mkdir(parents=True, exist_ok=True)
@@ -120,7 +115,6 @@ def process_posts_and_create_newsletter(
         date_suffix,
         first_section_intro,
         config,
-        language,
     )
     suffix = f"/{archive_suffix}" if archive_suffix else ""
     _upload_files(
@@ -147,7 +141,6 @@ def log_run_summary(
     crawl_report: CrawlReport,
     posts: list[Post],
     filtered_out_posts: list[tuple[Post, str]],
-    language: Language,
     build: dict[str, str] | None = None,
 ) -> None:
     """Emit the run's funnel as one JSON line.
@@ -158,7 +151,6 @@ def log_run_summary(
     """
     summary = {
         "event": "run_summary",
-        "language": language.value,
         # The commit and stage-config hash the image was built from (empty
         # outside AWS), so an issue can be traced to the code that wrote it.
         "build": build or {},
@@ -231,19 +223,11 @@ def _title_case_titles(
         post.title = title
 
 
-def _for_language(
-    value: str | dict[Language, str] | None, language: Language
-) -> str | None:
-    """A chrome text that may be set once or per language, for this issue."""
-    return value.get(language) if isinstance(value, dict) else value
-
-
 def _generate_greeting(
     posts: list[Post],
     date_suffix: str,
     config: Config,
     models: Callable[[], ChatModelProvider],
-    language: Language,
     root_dir: Path,
 ) -> str:
     # The summary's opening gives the model a detail beyond the card's own lede.
@@ -255,13 +239,13 @@ def _generate_greeting(
     context = f"Today is {date_suffix}. This week's articles:\n{lines}"
     try:
         # Built inside the guard: building the model can call Bedrock too.
-        greeter = Greeter(models(), config.summarization.greeting_model_id, language)
+        greeter = Greeter(models(), config.summarization.greeting_model_id)
         greeting = greeter.greet(context=context)
     except Exception as e:
         # The intro is one paragraph above the articles, and by now every summary
         # has been paid for: losing it must not lose the issue.
         logger.error("Greeting generation failed (%s); using the fixed intro.", e)
-        return FALLBACK_INTRO[language]
+        return FALLBACK_INTRO
     logger.debug("Generated greeting: %s", greeting)
     _save_greeting_to_file(greeting, date_suffix, root_dir)
     return greeting
@@ -291,7 +275,6 @@ def _build_newsletter(
     date_suffix: str,
     first_section_intro: str,
     config: Config,
-    language: Language,
 ) -> tuple[Path, list[str]]:
     builder = make_builder(inputs_dir.parent, outputs_dir)
     # Only the chrome fields the config sets are passed, so an unset one falls
@@ -302,12 +285,11 @@ def _build_newsletter(
         "header_description": config.newsletter.header_description,
         "header_thumbnail": config.newsletter.header_thumbnail,
         "first_section_intro": first_section_intro,
-        "footer_title": _for_language(config.newsletter.footer_title, language),
+        "footer_title": config.newsletter.footer_title,
     }
     build_config = BuildConfiguration(
         stage=config.resources.stage,
         date_suffix=date_suffix,
-        language=language,
         save_individual_articles=config.newsletter.save_articles,
         convert_to_images=config.newsletter.convert_to_images,
         **{key: value for key, value in chrome.items() if value},

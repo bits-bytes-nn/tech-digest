@@ -62,11 +62,6 @@ class FilteringCriteria(AutoNamedEnum):
     AMAZON = auto()
 
 
-class Language(AutoNamedEnum):
-    EN = auto()
-    KO = auto()
-
-
 class LanguageModelId(str, Enum):
     CLAUDE_V4_5_HAIKU = "anthropic.claude-haiku-4-5-20251001-v1:0"
     CLAUDE_V5_5_HAIKU = "anthropic.claude-haiku-5-5"
@@ -128,3 +123,8 @@ class S3Paths(AutoNamedEnum):
 
 class AppConstants:
     NULL_STRING: str = "null"
+
+
+# The language of the issue, in the <html lang> attribute and in the S3 names of
+# archives and ledgers ("...-ko.html"), which older objects already carry.
+ISSUE_LANGUAGE: str = "ko"

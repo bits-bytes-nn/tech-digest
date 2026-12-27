@@ -58,8 +58,6 @@ from bs4 import BeautifulSoup
 # tests assert the prompt states the same numbers.
 # --------------------------------------------------------------------------- #
 KO_LENGTH_BAND: tuple[int, int] = (4000, 6000)
-# The English budget, in words; the summarization prompt states the same band.
-EN_LENGTH_BAND: tuple[int, int] = (1300, 2000)
 # The UPPER bound is derived from the card layout: at the lede's font size an
 # 800px card fits roughly 50 Korean characters per line, and the lede must not run
 # past two lines. The lower bound only has to reject something that is not a lede

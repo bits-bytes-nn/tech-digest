@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 import boto3
-import pytest
 from botocore.exceptions import ClientError
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
@@ -29,7 +28,6 @@ from langchain_core.runnables import RunnableLambda
 from app import main
 from app.adapters.bedrock import BedrockLanguageModelFactory
 from app.adapters.feeds import PostCollector
-from app.domain.constants import Language
 from app.domain.crawl import CrawlReport, SourceHealth, SourceStatus
 from app.domain.post import Post
 
@@ -106,42 +104,25 @@ ARTICLES = [
 ]
 
 
-def _summary(article: _Article, language: Language) -> str:
-    if language is Language.KO:
-        para = (
-            f"{article.key} 글은 설계와 운영 방법을 단계별로 설명합니다. "
-            "구성 요소마다 역할과 한계를 짚고, 실제 배포에서 확인한 수치를 함께 보여줍니다. "
-        )
-        body = "\n\n".join(para * 4 for _ in range(6))
-        one_liner = f"{article.key} 글의 핵심을 한 문장으로 정리했습니다."
-    else:
-        para = (
-            f"The {article.key} post walks through the design and its operation step "
-            "by step, naming what each component does and where it stops. "
-        )
-        body = "\n\n".join(para * 5 for _ in range(6))
-        one_liner = f"The gist of {article.key} in one sentence."
+def _summary(article: _Article) -> str:
+    para = (
+        f"{article.key} 글은 설계와 운영 방법을 단계별로 설명합니다. "
+        "구성 요소마다 역할과 한계를 짚고, 실제 배포에서 확인한 수치를 함께 보여줍니다. "
+    )
+    body = "\n\n".join(para * 4 for _ in range(6))
     return (
         f"<summary>\n### 📌 개요\n\n{body}\n\n- 첫째 항목\n- 둘째 항목\n</summary>\n"
-        f"<one_liner>{one_liner}</one_liner>\n"
+        f"<one_liner>{article.key} 글의 핵심을 한 문장으로 정리했습니다.</one_liner>\n"
         f"<tags>SageMaker, {article.key}, MLOps</tags>\n"
         f"<urls>{article.reference}</urls>"
     )
 
 
-GREETING = {
-    Language.KO: (
-        "안녕하세요! 이번 주에는 SageMaker AI 작업을 더 빨리 시작하는 방법과 Trainium용 "
-        "새 PyTorch 백엔드, 그리고 AgentCore Gateway를 깊이 있게 다룬 안내서를 골랐습니다. "
-        "바쁜 한 주였다면 위의 세 편만 읽어도 충분합니다."
-    ),
-    Language.EN: (
-        "Hello! This week brings faster SageMaker AI job starts, a new PyTorch backend "
-        "for Trainium, and a deep guide to AgentCore Gateway. If the week got away "
-        "from you, these three are the ones worth reading first, in that order, with "
-        "a coffee."
-    ),
-}
+GREETING = (
+    "안녕하세요! 이번 주에는 SageMaker AI 작업을 더 빨리 시작하는 방법과 Trainium용 "
+    "새 PyTorch 백엔드, 그리고 AgentCore Gateway를 깊이 있게 다룬 안내서를 골랐습니다. "
+    "바쁜 한 주였다면 위의 세 편만 읽어도 충분합니다."
+)
 
 
 def _quoted(title: str) -> str:
@@ -153,7 +134,7 @@ def _article_in(text: str) -> _Article:
     return match
 
 
-def _fake_get_model(language: Language):
+def _fake_get_model():
     def get_model(self, model_id, *, stage=None, **kwargs):
         def answer(prompt: Any) -> AIMessage:
             text = prompt.to_string()
@@ -161,9 +142,9 @@ def _fake_get_model(language: Language):
                 article = _article_in(text)
                 reply = f"<score>{article.score:.2f}</score><reason>fixed</reason>"
             elif stage == "summarization":
-                reply = _summary(_article_in(text), language)
+                reply = _summary(_article_in(text))
             elif stage == "greeting":
-                reply = GREETING[language]
+                reply = GREETING
             elif stage == "title-case":
                 asked = sorted(
                     (a for a in ARTICLES if _quoted(a.title) in text),
@@ -261,7 +242,6 @@ class _FakeSession:
 def _run_issue(
     monkeypatch,
     tmp_path,
-    language: Language,
     seed: dict[str, bytes] | None = None,
     get_model=None,
     recipients: str | None = None,
@@ -287,14 +267,13 @@ def _run_issue(
     monkeypatch.setattr(
         BedrockLanguageModelFactory,
         "get_model",
-        get_model or _fake_get_model(language),
+        get_model or _fake_get_model(),
     )
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     monkeypatch.setattr(main, "ROOT_DIR", tmp_path)
 
     event = {
         "END_DATE": END_DATE,
-        "LANGUAGE": language.value,
         "RECIPIENTS": recipients,
     }
     result = main.handler(event, None)
@@ -344,17 +323,14 @@ def _check(name: str, actual: str) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "language", [Language.KO, Language.EN], ids=lambda lang: lang.value
-)
-def test_the_delivered_issue_matches_its_snapshot(monkeypatch, tmp_path, language):
-    run = _run_issue(monkeypatch, tmp_path, language)
+def test_the_delivered_issue_matches_its_snapshot(monkeypatch, tmp_path):
+    run = _run_issue(monkeypatch, tmp_path)
 
     assert [m["destinations"] for m in run["messages"]] == [[r] for r in RECIPIENTS]
     [html] = {m["html"] for m in run["messages"]}
-    _check(f"issue-{language.value}.html", html)
+    _check("issue-ko.html", html)
     [text] = {m["text"] for m in run["messages"]}
-    _check(f"issue-{language.value}.txt", text)
+    _check("issue-ko.txt", text)
     envelope = {
         "messages": [
             {k: v for k, v in m.items() if k not in ("html", "text")}
@@ -364,7 +340,7 @@ def test_the_delivered_issue_matches_its_snapshot(monkeypatch, tmp_path, languag
         "ledgers": run["ledgers"],
     }
     _check(
-        f"delivery-{language.value}.json",
+        "delivery-ko.json",
         json.dumps(envelope, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
     )
     # The lineup itself, so a snapshot refresh cannot quietly accept a wrong pick:
@@ -388,7 +364,6 @@ def test_a_retry_after_a_partial_send_serves_only_the_rest(monkeypatch, tmp_path
     run = _run_issue(
         monkeypatch,
         tmp_path,
-        Language.KO,
         seed={
             ledger_key: json.dumps(
                 {"stage": "dev", "delivered": [RECIPIENTS[0]]}
@@ -413,14 +388,14 @@ def test_short_answer_stages_cap_their_output(monkeypatch, tmp_path):
     from app.application.summarize import Summarizer
     from app.application.title_case import TITLE_CASE_MAX_TOKENS
 
-    fake = _fake_get_model(Language.KO)
+    fake = _fake_get_model()
     requested: dict[str, int | None] = {}
 
     def get_model(self, model_id, *, stage=None, **kwargs):
         requested.setdefault(stage, kwargs.get("max_tokens"))
         return fake(self, model_id, stage=stage, **kwargs)
 
-    _run_issue(monkeypatch, tmp_path, Language.KO, get_model=get_model)
+    _run_issue(monkeypatch, tmp_path, get_model=get_model)
     assert requested["filtering"] == Summarizer.FILTER_MAX_TOKENS
     assert requested["greeting"] == GREETING_MAX_TOKENS
     assert requested["title-case"] == TITLE_CASE_MAX_TOKENS
@@ -440,7 +415,7 @@ def test_a_run_logs_its_start_once_for_the_missing_run_alarm(
     from app.domain.constants import RUN_STARTED_LOG_MARKER
 
     with caplog.at_level(logging.INFO, logger="app"):
-        _run_issue(monkeypatch, tmp_path, Language.KO)
+        _run_issue(monkeypatch, tmp_path)
     started = [
         r for r in caplog.records if r.getMessage().startswith(RUN_STARTED_LOG_MARKER)
     ]
@@ -456,5 +431,5 @@ def test_a_test_send_does_not_count_as_a_run(
     from app.domain.constants import RUN_STARTED_LOG_MARKER
 
     with caplog.at_level(logging.INFO, logger="app"):
-        _run_issue(monkeypatch, tmp_path, Language.KO, recipients="me@example.com")
+        _run_issue(monkeypatch, tmp_path, recipients="me@example.com")
     assert not [r for r in caplog.records if RUN_STARTED_LOG_MARKER in r.getMessage()]

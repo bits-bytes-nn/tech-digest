@@ -4,8 +4,6 @@ import json
 import logging
 import re
 
-from app.domain.constants import Language
-
 logger = logging.getLogger(__name__)
 
 # Typographic marks the model tends to swap for their ASCII forms when it
@@ -51,17 +49,6 @@ def parse_recased(answer: str, originals: list[str]) -> list[str]:
     if not isinstance(parsed, list) or len(parsed) != len(originals):
         raise ValueError(f"expected a JSON array of {len(originals)} titles")
     return [accept_recased(o, r) for o, r in zip(originals, parsed, strict=True)]
-
-
-def measure_greeting(text: str, language: Language) -> int:
-    """Length of a greeting in the unit its prompt budgets in.
-
-    Korean is budgeted in characters (a Korean syllable carries roughly as much
-    as an English word, so word counts are meaningless); English in words.
-    """
-    if language is Language.KO:
-        return len(text.strip())
-    return len(text.split())
 
 
 _EMAIL = re.compile(r"([^\s,@<>'\"]+)@([^\s,@<>'\"]+)")

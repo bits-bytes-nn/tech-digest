@@ -15,7 +15,7 @@ from langchain_core.runnables import RunnableLambda
 from app.application.llm_batching import HTMLTagOutputParser
 from app.application.prompts.prompts import SummaryReviewPrompt
 from app.application.summarize import Summarizer, SummarizerSettings
-from app.domain.constants import Language, LanguageModelId
+from app.domain.constants import LanguageModelId
 from app.domain.post import Post
 from app.domain.summary import SummaryOutput, review_overreach
 
@@ -100,7 +100,6 @@ class TestReviewStep:
             filtering_model_id=LanguageModelId.GPT_6_1_SOL,
             summarization_model_id=LanguageModelId.CLAUDE_V5_5_SONNET,
         )
-        s.language = Language.KO
         s.image_probe = lambda url: 0
 
         def reply(_prompt):
@@ -109,7 +108,7 @@ class TestReviewStep:
             return AIMessage(content=f"<summary>{answer}</summary>")
 
         s.reviewer = (
-            SummaryReviewPrompt.for_language(Language.KO).get_prompt()
+            SummaryReviewPrompt.get_prompt()
             | RunnableLambda(reply)
             | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
         )
@@ -146,12 +145,9 @@ class TestReviewStep:
         assert CODE in self._run(s)
 
 
-@pytest.mark.parametrize("language", list(Language))
-def test_the_real_review_prompt_formats(language):
-    messages = (
-        SummaryReviewPrompt.for_language(language)
-        .get_prompt()
-        .format_messages(summary="<p>{draft}</p>", post="{source}")
+def test_the_real_review_prompt_formats():
+    messages = SummaryReviewPrompt.get_prompt().format_messages(
+        summary="<p>{draft}</p>", post="{source}"
     )
     text = messages[-1].content
     assert "{draft}" in text and "{source}" in text and "<summary>" in text

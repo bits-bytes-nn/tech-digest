@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from app.application.prompts.prompts import FilteringPrompt, SummarizationPrompt
-from app.domain.constants import FilteringCriteria, Language
+from app.domain.constants import FilteringCriteria
 
 
 def _split_messages(prompt_cls, **fmt):
@@ -80,9 +80,7 @@ class TestFilteringCacheSplit:
 
 class TestSummarizationCacheSplit:
     def test_post_stays_in_human(self):
-        system, human = _split_messages(
-            SummarizationPrompt.for_language(Language.KO), post="ACTUAL_POST_BODY"
-        )
+        system, human = _split_messages(SummarizationPrompt, post="ACTUAL_POST_BODY")
         sys_text = system.content[0]["text"]
         assert "ACTUAL_POST_BODY" not in sys_text
         assert "ACTUAL_POST_BODY" in human.content

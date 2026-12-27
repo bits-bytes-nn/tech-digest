@@ -11,7 +11,7 @@ from typing import Final
 from app.application.ports import Mailer, ObjectStore
 from app.configs import Config
 from app.domain.alarms import validate_emails
-from app.domain.constants import Language, LocalPaths, S3Paths
+from app.domain.constants import ISSUE_LANGUAGE, LocalPaths, S3Paths
 from app.domain.newsletter import header_title
 from app.domain.text import mask_emails
 
@@ -32,12 +32,11 @@ def archive_suffix(
     config: Config,
     store: ObjectStore,
     date_suffix: str,
-    language: Language,
     recipients: str | None,
 ) -> str:
     """Where under newsletters/ and articles/ this run's build is archived.
 
-    The archive key is the issue's stage, date and language, and the bucket keeps
+    The archive key is the issue's stage and date, and the bucket keeps
     no versions, so only the run that actually delivers the issue may write the
     canonical key. Two other runs build the same issue: an explicit --recipients
     test send, and a retry of a run that had already sent to someone (a Spot
@@ -46,7 +45,7 @@ def archive_suffix(
     """
     if recipients is not None:
         return TEST_RUN_PREFIX
-    ledger_key = _delivery_ledger_key(config, date_suffix, language)
+    ledger_key = _delivery_ledger_key(config, date_suffix)
     if _already_delivered(store, config, ledger_key):
         attempt = os.environ.get("AWS_BATCH_JOB_ATTEMPT") or datetime.now(UTC).strftime(
             "%Y%m%dT%H%M%S"
@@ -88,7 +87,6 @@ def process_newsletter_emails(
     config: Config,
     store: ObjectStore,
     mailer: Mailer,
-    language: Language,
     root_dir: Path,
     recipients: list[str] | None = None,
 ) -> DeliveryOutcome:
@@ -107,9 +105,7 @@ def process_newsletter_emails(
     # purpose (a test send, a resend to one reader), so it neither reads nor writes
     # the ledger. The ledger governs the list-driven issue, which is the only thing
     # a retry can duplicate.
-    ledger_key = (
-        None if override else _delivery_ledger_key(config, date_suffix, language)
-    )
+    ledger_key = None if override else _delivery_ledger_key(config, date_suffix)
     return _send_emails_to_recipients(
         recipients,
         newsletter_content,
@@ -121,15 +117,14 @@ def process_newsletter_emails(
     )
 
 
-def _delivery_ledger_key(config: Config, date_suffix: str, language: Language) -> str:
+def _delivery_ledger_key(config: Config, date_suffix: str) -> str:
     """S3 key of the delivery ledger for one issue.
 
-    Keyed by stage, date and language because those are exactly what identify an
-    issue — the same three parts the rendered filename uses. Two runs that differ
-    in any of them are different issues and must not share a ledger.
+    Keyed by stage and date, which identify an issue as in the rendered filename.
+    Two runs that differ in either are different issues and must not share one.
     """
     prefix = (config.resources.s3_prefix or "").strip("/")
-    name = f"delivered-{config.resources.stage}-{date_suffix}-{language.value}.json"
+    name = f"delivered-{config.resources.stage}-{date_suffix}-{ISSUE_LANGUAGE}.json"
     return f"{prefix}/{S3Paths.DELIVERIES.value}/{name}".lstrip("/")
 
 

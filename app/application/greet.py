@@ -5,8 +5,7 @@ from langchain_core.output_parsers import StrOutputParser
 from app.application.llm_batching import EmptyModelOutput, retry_with_backoff
 from app.application.ports import ChatModelProvider
 from app.application.prompts.prompts import GreetingPrompt, GreetingRevisionPrompt
-from app.domain.constants import Language, LanguageModelId
-from app.domain.text import measure_greeting
+from app.domain.constants import LanguageModelId
 
 logger = logging.getLogger(__name__)
 
@@ -21,33 +20,17 @@ class Greeter:
         self,
         models: ChatModelProvider,
         greeting_model_id: LanguageModelId,
-        language: Language = Language.KO,
     ):
         self.greeting_model_id = greeting_model_id
-        self.language = language
         greeting_llm = models.get_model(
             model_id=greeting_model_id,
             temperature=0.4,
             max_tokens=GREETING_MAX_TOKENS,
             stage="greeting",
         )
-        self.greeter = (
-            GreetingPrompt.for_language(language).get_prompt()
-            | greeting_llm
-            | StrOutputParser()
-        )
+        self.greeter = GreetingPrompt.get_prompt() | greeting_llm | StrOutputParser()
         self.reviser = (
-            GreetingRevisionPrompt.for_language(language).get_prompt()
-            | greeting_llm
-            | StrOutputParser()
-        )
-
-    @property
-    def length_range(self) -> tuple[int, int]:
-        return (
-            GreetingPrompt.KO_LENGTH_RANGE
-            if self.language is Language.KO
-            else GreetingPrompt.EN_WORD_RANGE
+            GreetingRevisionPrompt.get_prompt() | greeting_llm | StrOutputParser()
         )
 
     def greet(self, context: str | None = None) -> str:
@@ -67,11 +50,7 @@ class Greeter:
             # intro instead of a blank paragraph.
             raise EmptyModelOutput("the greeting model returned no text")
         # The one spacing slip a model keeps making; fixed in code, not prompted.
-        return (
-            greeting.replace("이번주", "이번 주")
-            if self.language is Language.KO
-            else greeting
-        )
+        return greeting.replace("이번주", "이번 주")
 
     @retry_with_backoff("greeting")
     def _generate(self, context: str | None = None) -> str:
@@ -79,7 +58,7 @@ class Greeter:
 
     @retry_with_backoff("greeting-revision")
     def _revise(self, draft: str, measured: int) -> str:
-        low, high = self.length_range
+        low, high = GreetingPrompt.LENGTH_RANGE
         return self.reviser.invoke(
             {
                 "draft": draft,
@@ -91,8 +70,8 @@ class Greeter:
         )
 
     def _enforce_length(self, draft: str) -> str:
-        low, high = self.length_range
-        measured = measure_greeting(draft, self.language)
+        low, high = GreetingPrompt.LENGTH_RANGE
+        measured = len(draft.strip())
         if low <= measured <= high:
             logger.debug("Greeting length %d within [%d, %d].", measured, low, high)
             return draft
@@ -107,10 +86,10 @@ class Greeter:
         except Exception as e:
             logger.error("Greeting revision failed (%s); keeping the draft.", e)
             return draft
-        revised_measured = measure_greeting(revised, self.language)
+        revised_measured = len(revised.strip())
         if low <= revised_measured <= high:
             logger.info(
-                "Greeting revised from %d to %d units.", measured, revised_measured
+                "Greeting revised from %d to %d characters.", measured, revised_measured
             )
             return revised
 
@@ -120,7 +99,7 @@ class Greeter:
             return max(low - value, value - high, 0)
 
         logger.warning(
-            "Greeting still outside [%d, %d] after revision (%d units); "
+            "Greeting still outside [%d, %d] after revision (%d characters); "
             "keeping the closer of the two.",
             low,
             high,

@@ -27,8 +27,8 @@ class TestSanitizeParameters:
         assert out["recipients"] == "a@x.com,b@y.com"
 
     def test_plain_value_stringified(self):
-        out = run_batch.sanitize_parameters({"language": "ko"})
-        assert out["language"] == "ko"
+        out = run_batch.sanitize_parameters({"end_date": "2026-10-31"})
+        assert out["end_date"] == "2026-10-31"
 
 
 class TestValidateDate:
@@ -54,8 +54,6 @@ def _container_argv(params: dict[str, str]) -> list[str]:
     return [
         "--end-date",
         params["end_date"],
-        "--language",
-        params["language"],
         "--recipients",
         params["recipients"],
     ]
@@ -76,20 +74,16 @@ class TestParametersRoundTrip:
         event = self._decoded(
             monkeypatch,
             end_date="2026-10-31",
-            language="en",
             recipients="a@x.com,b@y.com",
         )
         assert event == {
             "END_DATE": "2026-10-31",
-            "LANGUAGE": "en",
             "RECIPIENTS": "a@x.com,b@y.com",
         }
 
     def test_unset_parameters_decode_to_none(self, monkeypatch):
-        event = self._decoded(
-            monkeypatch, end_date=None, language=None, recipients=None
-        )
-        assert event == {"END_DATE": None, "LANGUAGE": None, "RECIPIENTS": None}
+        event = self._decoded(monkeypatch, end_date=None, recipients=None)
+        assert event == {"END_DATE": None, "RECIPIENTS": None}
 
 
 class _Cfg:
@@ -137,14 +131,13 @@ def batch_calls(monkeypatch) -> dict:
 
 class TestMain:
     def test_submits_and_waits(self, batch_calls):
-        run_batch.main("newsletter", end_date=None, language="ko", recipients=None)
+        run_batch.main("newsletter", end_date=None, recipients=None)
         [submitted] = batch_calls["submitted"]
         assert submitted["queue"] == "queue"
         assert submitted["def"] == "definition"
         assert submitted["name"].startswith("tech-digest-dev-newsletter-")
         assert submitted["params"] == {
             "end_date": "null",
-            "language": "ko",
             "recipients": "null",
         }
         assert batch_calls["waited"] == ["job-1"]
@@ -188,7 +181,6 @@ class TestEntryPoint:
         [submitted] = batch_calls["submitted"]
         assert submitted["params"] == {
             "end_date": "2026-10-31",
-            "language": "null",
             "recipients": "a@example.com,b@example.com",
         }
 
@@ -198,7 +190,7 @@ class TestEntryPoint:
 
     def test_the_stage_is_required(self, monkeypatch, batch_calls):
         # Defaulting to dev made a prod check pass without touching prod.
-        monkeypatch.setattr(sys, "argv", ["run_batch.py", "--language", "ko"])
+        monkeypatch.setattr(sys, "argv", ["run_batch.py", "--end-date", "2026-10-31"])
         with pytest.raises(SystemExit) as exc:
             runpy.run_path(run_batch.__file__, run_name="__main__")
         assert exc.value.code == 2
