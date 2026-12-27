@@ -728,17 +728,16 @@ Converse로 직접 호출해 확인한 값입니다.
 - `thinking_off_type`. 위 모델에서 사고를 끄는 값이 모델마다 다릅니다. Sonnet 5,
   Opus 5, Haiku 5.5는 `thinking.type="disabled"`를 받습니다. Sonnet 5.5는
   `disabled`를 400으로 거부하고 오류 메시지에서 `between_tools`를 대신 쓰라고
-  알려 줍니다. Opus 5.5와 Sonnet 5.6은 둘 다 거부하고, Opus 5.6과 Fable 5.1은 모델
-  카드에 "끌 수 없다"고 적혀 있어 `None`입니다. 팩토리는 `*_enable_thinking=False`일 때 이 값을 보내고
+  알려 줍니다. Opus 5.5, 5.6 세대, Fable 5.1·5.2는 둘 다 거부해 `None`입니다. 팩토리는 `*_enable_thinking=False`일 때 이 값을 보내고
   effort는 뺍니다. 조절할 사고가 남지 않았고, Haiku 5.5는 `disabled`와 effort
   `max`를 함께 보내면 거부하기 때문입니다. 끄는 방법이 없는 모델에는 effort만
   보냅니다. effort를 비워 두면 모델 기본값을 쓰는데, Opus 5.5, Haiku 5.5, 5.6 세대는
   `medium`, 나머지는 `high`입니다.
 
-Opus 5.6과 Fable 5.1·5.2는 요청 형식과 상관없이 계정의 Bedrock 데이터 보존 모드가 `aws_review`가
-아니면 모든 호출을 `ValidationException`("data retention mode 'default' is not
-available for this model")으로 거부합니다. 프롬프트를 AWS 검토용으로 보존하는 데
-동의하는 계정 단위 결정이라 코드에서 다루지 않습니다.
+Opus 5.6과 Fable 5.1·5.2는 호출하는 리전의 계정 데이터 보존 모드가 `aws_review`여야 부를 수
+있습니다. 아니면 요청 형식과 상관없이 모든 호출을 `ValidationException`("data retention mode
+'default' is not available for this model")으로 거부합니다. 계정 단위 결정이라 코드에서 다루지
+않으며, 현재 값과 바꾸는 방법은 [operations.md](./operations.md)에 있습니다.
 
 Opus 5.5, Sonnet 5.5, 5.6 세대, Fable 5.1은 강제 도구 호출(`tool_choice`의 `any` 또는 특정
 도구)도 400으로 거부합니다(Opus 5.5·Sonnet 5.5는 직접 확인, 5.6 세대는 모델 카드 기준). 지금 파이프라인은

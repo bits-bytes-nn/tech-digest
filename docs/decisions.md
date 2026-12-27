@@ -304,6 +304,10 @@
   끌 수 없습니다. Opus 5.6은 Fable처럼 계정의 데이터 보존 모드 때문에 모든 요청이 거부돼, 모델 카드에
   적힌 계약으로 등록했습니다.
 
+- **2026-12-27** Opus 5.6을 쓸 수 있도록 운영 계정 us-west-2의 데이터 보존 모드를 `inherit`에서
+  `aws_review`로 바꿨습니다. 바꾼 직후 Opus 5.6, Fable 5.1, Fable 5.2가 모두 응답했습니다. 세 모델 모두
+  `disabled`, `between_tools`, `temperature`를 거부해, 추정으로 등록했던 계약이 맞았습니다.
+
 ## 재시도와 배치 처리 (현 `app/application/llm_batching.py`)
 
 - `retry_with_backoff`가 조건 없이 모두 재시도해서, 설정 하나가 잘못되면 글 하나당 최대 5회·약
