@@ -95,12 +95,13 @@ def _host_resolves_to_blocked(host: str) -> bool:
 # A full, realistic browser header set. The Sec-Fetch-* / Sec-Ch-Ua and
 # Upgrade-Insecure-Requests headers reduce 403s from anti-bot filters that
 # reject bare User-Agent requests. One set: over 90 days of Batch logs, no
-# second or third set ever rescued a request this one had lost.
+# second or third set ever rescued a request this one had lost. No
+# Accept-Encoding: requests adds the encodings it can decode, and a hand-written
+# "br" got Brotli bytes back that nothing here decompresses.
 REQUEST_HEADERS: dict[str, str] = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9,ko;q=0.8",
-    "Accept-Encoding": "gzip, deflate, br",
     "Upgrade-Insecure-Requests": "1",
     "Sec-Ch-Ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
     "Sec-Ch-Ua-Mobile": "?0",

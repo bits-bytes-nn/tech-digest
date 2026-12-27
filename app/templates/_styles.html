@@ -23,7 +23,7 @@
     max-width: 100% !important;
     height: auto !important;
   }
-  /* #ff9900 on white is 2.1:1; links need 4.5:1 to be read, not just seen. */
+  {# #ff9900 on white is 2.1:1; links need 4.5:1 to be read, not just seen. #}
   a {
     color: #b35900;
   }
@@ -32,11 +32,11 @@
     table-layout: fixed;
     margin: 0 auto;
   }
-  /* Typography lives here rather than in a style="" on every cell. The card
+  {# Typography lives here rather than in a style="" on every cell. The card
      markup repeated the same font/colour/size declarations dozens of times per
      issue, which cost tens of KB against the mail-client clip budget. If a
      client ignores <style>, text falls back to the client default — still
-     perfectly legible, so the degradation is graceful. */
+     perfectly legible, so the degradation is graceful. #}
   .card-title,
   .muted,
   .lede,
@@ -57,7 +57,7 @@
     font-size: 0.875rem;
     line-height: 1.6;
   }
-  /* The one-sentence lede: the reader's triage line for a multi-article issue. */
+  {# The one-sentence lede: the reader's triage line for a multi-article issue. #}
   .lede {
     color: #343a40;
     font-size: 1.0625rem;
@@ -91,8 +91,8 @@
   .card-body li {
     margin-bottom: 6px;
   }
-  /* Browsers indent <figure> by 40px and give <figcaption> body styling, so a
-     caption read as one more paragraph. */
+  {# Browsers indent <figure> by 40px and give <figcaption> body styling, so a
+     caption read as one more paragraph. #}
   .card-body figure {
     margin: 20px 0;
   }
@@ -100,8 +100,8 @@
     display: block;
     border: 1px solid #e9ecef;
     border-radius: 6px;
-    /* Diagrams are drawn for a white page: on a dark card, a transparent PNG's
-       lines disappear into the background. */
+    {# Diagrams are drawn for a white page: on a dark card, a transparent PNG's
+       lines disappear into the background. #}
     background-color: #ffffff;
   }
   .card-body figcaption {
@@ -169,9 +169,9 @@
     width: 100%;
     margin: 16px 0;
     border: 1px solid #dee2e6;
-    /* Content tables (from markdown) must size columns to content, not
+    {# Content tables (from markdown) must size columns to content, not
        split width equally as the global `table-layout: fixed` would —
-       otherwise a narrow-label/wide-value table renders 50/50 and cramped. */
+       otherwise a narrow-label/wide-value table renders 50/50 and cramped. #}
     table-layout: auto;
   }
   table.table-bordered th,
@@ -180,10 +180,10 @@
     padding: 8px 12px;
     text-align: left;
     vertical-align: top;
-    /* Break long unbreakable tokens (URLs, code) so a cell can't overflow
-       the 800px card under auto layout. */
-    word-break: break-word;
-    overflow-wrap: anywhere;
+    {# Whole words: "anywhere" let a column shrink to a letter or two on a
+       phone. Long code in a cell still breaks (see code below). #}
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
   table.table-bordered th {
     background-color: #f1f3f5;
@@ -194,9 +194,9 @@
     font-size: 0.9375rem;
     line-height: 1.55;
   }
-  /* Code-block styling. Kept in <head> (not in a <td> style block, which
+  {# Code-block styling. Kept in <head> (not in a <td> style block, which
      Gmail strips) so it survives in the most clients. Long lines wrap
-     rather than overflow the card on mobile. */
+     rather than overflow the card on mobile. #}
   pre,
   code {
     font-family: Menlo, Consolas, "Roboto Mono", monospace !important;
@@ -213,6 +213,8 @@
   }
   code {
     padding: 0.2em 0.4em !important;
+    {# One long identifier widened the whole message on a phone. #}
+    overflow-wrap: anywhere;
   }
   pre code {
     padding: 0 !important;
@@ -225,8 +227,8 @@
     color: #495057;
     font-style: italic;
   }
-  /* Phones: the column is already fluid; win back the horizontal space the
-     desktop gutters spend, and scale the type down a step. */
+  {# Phones: the column is already fluid; win back the horizontal space the
+     desktop gutters spend, and scale the type down a step. #}
   @media only screen and (max-width: 600px) {
     .outer-gutter {
       padding: 12px 8px !important;
@@ -252,8 +254,20 @@
       width: 40px !important;
       height: 40px !important;
     }
+    {# A wide table scrolls inside the card instead of squeezing its columns. #}
+    table.table-bordered {
+      display: block;
+      overflow-x: auto;
+    }
+    table.table-bordered th,
+    table.table-bordered td {
+      padding: 6px 8px;
+    }
+    table.table-bordered code {
+      overflow-wrap: normal;
+    }
   }
-  /* Dark-mode: lift the cards and text for readability where supported. */
+  {# Dark-mode: lift the cards and text for readability where supported. #}
   @media (prefers-color-scheme: dark) {
     body,
     .email-bg {
@@ -278,10 +292,10 @@
     .card-body figcaption {
       color: #9fb0c0 !important;
     }
-    /* The summary/resources content cells carry a presentational
+    {# The summary/resources content cells carry a presentational
        bgcolor="#FFFFFF"; darken their background too, else the light text
        below renders on a white cell and the whole article body is
-       unreadable in dark mode. */
+       unreadable in dark mode. #}
     .card-body,
     .td-padding,
     .resources,
@@ -299,8 +313,12 @@
     .resources * {
       color: #e6edf3 !important;
     }
-    /* The title and the lede sit outside .card-body, so they need their own
-       light colours, or they render dark-on-dark. */
+    {# Alt text shows on the image's white background when images are blocked. #}
+    .card-body figure img {
+      color: #212529 !important;
+    }
+    {# The title and the lede sit outside .card-body, so they need their own
+       light colours, or they render dark-on-dark. #}
     .card-title,
     .card-title * {
       color: #f0f4f8 !important;
@@ -318,8 +336,8 @@
     .tag-chip span {
       color: #cdd9e5 !important;
     }
-    /* Markdown table header: light-gray bg with no dark override rendered
-       light-on-light (invisible headers). Darken bg + lighten text. */
+    {# Markdown table header: light-gray bg with no dark override rendered
+       light-on-light (invisible headers). Darken bg + lighten text. #}
     table.table-bordered th {
       background-color: #3a4a5c !important;
       color: #e6edf3 !important;

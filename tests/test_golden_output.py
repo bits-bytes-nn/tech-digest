@@ -264,6 +264,7 @@ def _run_issue(
     language: Language,
     seed: dict[str, bytes] | None = None,
     get_model=None,
+    recipients: str | None = None,
 ) -> dict[str, Any]:
     """Run the handler once; ``seed`` pre-populates the bucket (a prior attempt's
     ledger, say) and ``get_model`` replaces the fake model factory."""
@@ -291,7 +292,12 @@ def _run_issue(
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     monkeypatch.setattr(main, "ROOT_DIR", tmp_path)
 
-    result = main.handler({"END_DATE": END_DATE, "LANGUAGE": language.value}, None)
+    event = {
+        "END_DATE": END_DATE,
+        "LANGUAGE": language.value,
+        "RECIPIENTS": recipients,
+    }
+    result = main.handler(event, None)
     assert result["statusCode"] == 200, result
 
     messages = []
@@ -439,3 +445,16 @@ def test_a_run_logs_its_start_once_for_the_missing_run_alarm(
         r for r in caplog.records if r.getMessage().startswith(RUN_STARTED_LOG_MARKER)
     ]
     assert len(started) == 1
+
+
+def test_a_test_send_does_not_count_as_a_run(
+    monkeypatch, tmp_path, caplog, propagating_logger
+):
+    """Counted, it would hide a missed issue for the seven days after it."""
+    import logging
+
+    from app.domain.constants import RUN_STARTED_LOG_MARKER
+
+    with caplog.at_level(logging.INFO, logger="app"):
+        _run_issue(monkeypatch, tmp_path, Language.KO, recipients="me@example.com")
+    assert not [r for r in caplog.records if RUN_STARTED_LOG_MARKER in r.getMessage()]

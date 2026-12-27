@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 import sys
 from datetime import UTC, datetime
 from typing import Any
@@ -13,7 +14,7 @@ from app.adapters.aws import (
 )
 from app.configs import Config
 from app.domain.alarms import validate_email
-from app.domain.constants import AppConstants, SSMParams
+from app.domain.constants import AppConstants, EnvVars, SSMParams
 from app.domain.text import mask_emails
 from app.logger import is_running_in_aws
 
@@ -100,6 +101,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Tech Digest: Submit a newsletter generation batch job"
     )
+    # Required: a default would send a prod check to dev, where it passes.
+    parser.add_argument("--stage", required=True, help="Stage to run (dev, prod)")
     parser.add_argument(
         "--end-date",
         type=str,
@@ -120,6 +123,7 @@ if __name__ == "__main__":
         help="List of recipient email addresses",
     )
     args = parser.parse_args()
+    os.environ[EnvVars.CONFIG_FILE_SUFFIX.value] = args.stage
 
     if args.end_date and not is_valid_date(args.end_date):
         logger.error("Invalid date format for --end-date. Expected format: YYYY-MM-DD")

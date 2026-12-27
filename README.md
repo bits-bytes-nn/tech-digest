@@ -149,7 +149,7 @@ scraping:
 
 summarization:
   filtering_model_id: openai.gpt-6.2-sol
-  summarization_model_id: anthropic.claude-sonnet-5-5
+  summarization_model_id: anthropic.claude-sonnet-5-6
   greeting_model_id: anthropic.claude-haiku-5-5
   min_score: 0.75                        # keep posts scoring >= this
   max_posts: 3                           # 5 needs the KO budget tightened to ~4,000 chars (design.md §9)
@@ -209,10 +209,10 @@ make install
 cp .env.template .env        # then edit .env
 
 # Generate and send a digest for a given week
-uv run python -m app.main --end-date 2026-06-03 --recipients you@example.com
+uv run python -m app.main --end-date <last-saturday> --recipients you@example.com
 
 # Or submit it as a Batch job
-uv run python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@example.com
+uv run python -m app.run_batch --stage dev --end-date <last-saturday> --language ko --recipients you@example.com
 ```
 
 `--recipients` sends only to the addresses given and neither reads nor writes the

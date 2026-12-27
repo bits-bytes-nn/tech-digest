@@ -1,6 +1,7 @@
 # NOTE: If there is no RSS feed available, you need to create a custom scraper here
 
 import logging
+import re
 import socket
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -35,13 +36,17 @@ class ScraperConfig:
     # Measured across every configured host: only these two ever held the
     # article. Otherwise <body> is used, unless the feed carries its own body.
     CONTENT_SELECTORS: ClassVar[list[str]] = ["article", "main"]
-    # Share of a page's visible text a CONTENT_SELECTORS match must hold before it
-    # is preferred over the whole <body>. See ``_scrape_full_content``.
-    CONTENT_CONTAINER_MIN_SHARE: ClassVar[float] = 0.5
+    # Visible text the largest CONTENT_SELECTORS match must hold to be the
+    # article. Measured on three posts of every configured source: empty wrappers
+    # and teaser cards held at most 319 characters, real articles 939 or more.
+    CONTAINER_MIN_TEXT: ClassVar[int] = 600
     # Visible-text length below which a feed entry is a teaser and the article
     # page is fetched instead. Not ``scraping.min_content_length``, the ~600-char
     # gate on whether a post is worth summarizing at all.
     FULL_SCRAPE_TEXT_THRESHOLD: ClassVar[int] = 3000
+
+
+_BLOCK_MARKUP = re.compile(r"<(?:p|div|h[1-6]|ul|ol|pre|table|figure)\b", re.IGNORECASE)
 
 
 class SourceFetchError(Exception):
@@ -91,19 +96,23 @@ def _extract_content_from_entry(
     # Visible text, not raw HTML length, so the scrape decision agrees with
     # the content gate on what a short post is.
     feed_text_len = len(visible_text(content))
-    if feed_text_len >= ScraperConfig.FULL_SCRAPE_TEXT_THRESHOLD:
+    # A body without markup is the article with its figures, code and headings
+    # stripped (Amazon Science), so its page is fetched however long it is.
+    has_markup = _BLOCK_MARKUP.search(content or "") is not None
+    if has_markup and feed_text_len >= ScraperConfig.FULL_SCRAPE_TEXT_THRESHOLD:
         return content, False
     # An entry with its own body (content:encoded) holds the article or its
-    # lead; the page's whole <body> is that article plus the site around it
-    # (amazon.science: the article is 16% of the page), so it is no better.
+    # lead; the page's whole <body> is that article plus the site around it,
+    # so it is no better.
     # A summary-only feed has nothing better, so <body> is still taken there.
     scraped_content = _scrape_full_content(
         link, body_fallback=not (content_items and feed_text_len)
     )
     # None: the page could not be read. "": it was read but holds no article
-    # container we trust, so a teaser kept from the feed is still unreadable.
+    # container. Either way a teaser kept from the feed is still unreadable; a
+    # full-length feed body without markup is only missing its figures.
     if not scraped_content:
-        return content, True
+        return content, feed_text_len < ScraperConfig.FULL_SCRAPE_TEXT_THRESHOLD
     # A thin page (JS-rendered, consent wall) must not replace a fuller feed
     # body and push the post below the content gate.
     if len(visible_text(scraped_content)) > feed_text_len:
@@ -115,7 +124,7 @@ def _scrape_full_content(url: str, *, body_fallback: bool) -> str | None:
     """The article's HTML from its own page.
 
     Returns None if the page cannot be fetched or parsed, and "" if it holds
-    no trusted article container and ``body_fallback`` is off.
+    no article container and ``body_fallback`` is off.
 
     The container chosen is the one that HOLDS the prose, not the first
     selector that matches: on Hugging Face's blog ``<article>`` is a
@@ -128,9 +137,12 @@ def _scrape_full_content(url: str, *, body_fallback: bool) -> str | None:
         body = soup.find("body")
         if body is None:
             return None
+        # Lazy loading: src is an inline placeholder, the image is in data-src.
+        for img in body.select("img[data-src]"):
+            if str(img.get("src") or "data:").startswith("data:"):
+                img["src"] = img["data-src"]
         # get_text on the parsed element, not visible_text on its string: the
         # latter would re-parse every candidate.
-        body_length = len(body.get_text(separator=" ", strip=True))
         best: Tag | None = None
         best_length = 0
         for selector in ScraperConfig.CONTENT_SELECTORS:
@@ -138,12 +150,9 @@ def _scrape_full_content(url: str, *, body_fallback: bool) -> str | None:
                 length = len(element.get_text(separator=" ", strip=True))
                 if length > best_length:
                     best, best_length = element, length
-        # A narrower container excludes nav/footer chrome, but is trusted only
-        # if it holds most of the page's prose: the HF wrapper held 0.4%, a
-        # real <article> 60-90% (NVIDIA: 94%).
-        if best is not None and best_length >= body_length * (
-            ScraperConfig.CONTENT_CONTAINER_MIN_SHARE
-        ):
+        # The container excludes the site around the article. Its share of the page
+        # says nothing: related-post rails leave Amazon Science's at 14-26%.
+        if best is not None and best_length >= ScraperConfig.CONTAINER_MIN_TEXT:
             return str(best)
         return str(body) if body_fallback else ""
     except Exception as e:

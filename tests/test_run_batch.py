@@ -3,6 +3,7 @@ through main.cli's decode), date validation, and the submit-and-wait flow."""
 
 from __future__ import annotations
 
+import os
 import runpy
 import sys
 
@@ -168,7 +169,8 @@ class TestMain:
 
 class TestEntryPoint:
     def _run(self, monkeypatch, *argv: str) -> None:
-        monkeypatch.setattr(sys, "argv", ["run_batch.py", *argv])
+        monkeypatch.setenv("CONFIG_FILE_SUFFIX", "")  # restored after the test
+        monkeypatch.setattr(sys, "argv", ["run_batch.py", "--stage", "prod", *argv])
         runpy.run_path(run_batch.__file__, run_name="__main__")
 
     def test_valid_recipients_are_submitted_comma_joined(
@@ -189,6 +191,18 @@ class TestEntryPoint:
             "language": "null",
             "recipients": "a@example.com,b@example.com",
         }
+
+    def test_the_stage_flag_selects_the_config(self, monkeypatch, batch_calls):
+        self._run(monkeypatch)
+        assert os.environ["CONFIG_FILE_SUFFIX"] == "prod"
+
+    def test_the_stage_is_required(self, monkeypatch, batch_calls):
+        # Defaulting to dev made a prod check pass without touching prod.
+        monkeypatch.setattr(sys, "argv", ["run_batch.py", "--language", "ko"])
+        with pytest.raises(SystemExit) as exc:
+            runpy.run_path(run_batch.__file__, run_name="__main__")
+        assert exc.value.code == 2
+        assert batch_calls["submitted"] == []
 
     def test_a_bad_date_exits_before_submitting(self, monkeypatch, batch_calls):
         with pytest.raises(SystemExit) as exc:

@@ -308,7 +308,7 @@ class TestEmptyDigestAlert:
             (self._post("B"), "Filtering failed (no model response)."),
             (self._post("C"), "Low relevance score."),
         ]
-        alerts.maybe_send_empty_digest_alert(
+        alerts.send_empty_digest_alert(
             publisher, PROJECT, self._report(3), filtered_out
         )
         assert len(publisher.published) == 1
@@ -319,22 +319,13 @@ class TestEmptyDigestAlert:
         assert "2x Filtering failed (no model response)." in msg
         assert "1x Low relevance score." in msg
 
-    def test_no_alert_when_nothing_collected(self):
-        # An empty crawl is covered by crawl-health alerts, not this one — even
-        # if something was recorded as filtered out.
+    def test_alert_when_nothing_was_collected(self):
+        # Every source healthy and quiet: no crawl-health alert, exit 0, no mail.
         publisher = _FakePublisher()
-        filtered_out = [(self._post("A"), "Low relevance score.")]
-        alerts.maybe_send_empty_digest_alert(
-            publisher, PROJECT, self._report(0), filtered_out
-        )
-        assert publisher.published == []
-
-    def test_no_alert_when_no_filtered_out_posts(self):
-        # Defensive: total>0 but nothing recorded as filtered out (shouldn't
-        # normally happen) must not fire a misleading alert.
-        publisher = _FakePublisher()
-        alerts.maybe_send_empty_digest_alert(publisher, PROJECT, self._report(5), [])
-        assert publisher.published == []
+        alerts.send_empty_digest_alert(publisher, PROJECT, self._report(0), [])
+        [alert] = publisher.published
+        assert "Empty Digest" in alert["Subject"]
+        assert "nothing was collected" in alert["Message"]
 
 
 class TestGeneratePostFilename:
@@ -643,8 +634,16 @@ class TestHandlerControlFlow:
                 post_count=3,
                 unreadable_pages=3,
             ),
+            # Healthy posts, but the feed no longer lists the window's start.
+            SourceHealth(
+                url="https://busy.example/feed",
+                fetcher="RssFetcher",
+                status=SourceStatus.OK,
+                post_count=3,
+                truncated=True,
+            ),
         ],
-        ids=["likely_broken", "pages_unreadable"],
+        ids=["likely_broken", "pages_unreadable", "truncated"],
     )
     def test_a_source_that_did_not_fail_alone_raises_the_crawl_health_alert(
         self, monkeypatch, source
@@ -675,9 +674,12 @@ class TestHandlerControlFlow:
             lambda *a, **k: ([], "2026-07-11", [], report),
         )
         main.handler({}, None)
+        # No post survived either, so the missing issue is reported as well.
         assert [m["Subject"] for m in session.sns.published] == [
-            f"[{PROJECT}] Crawl Health — ALERT"
+            f"[{PROJECT}] Crawl Health — ALERT",
+            f"[{PROJECT}] Empty Digest — ALERT",
         ]
+        assert source.url in session.sns.published[0]["Message"]
 
     def test_exception_publishes_failure_notification(self, monkeypatch):
         # On AWS with a topic configured, an unhandled error must surface via SNS

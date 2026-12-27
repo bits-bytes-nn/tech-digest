@@ -37,8 +37,7 @@ part works, docs/operations.md how to deploy and respond to alarms.
 ## Safety
 
 - Test mail goes only to your own address with `--recipients`, which skips the delivery ledger.
-  Never send a test to the list, and in prod use an end date that is not an issue already sent:
-  the upload overwrites that issue's archive.
+  Never send a test to the list. A run without `--recipients` mails every subscriber.
 - `main` is branch-protected: open a PR; the owner merges (rebase). Deploys run `cdk deploy` from the
   local tree, so commit first.
 - Stage configs (`app/configs/config-<stage>.yaml`) and recipient lists are gitignored and hold real

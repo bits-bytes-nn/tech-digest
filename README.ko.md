@@ -143,7 +143,7 @@ scraping:
 
 summarization:
   filtering_model_id: openai.gpt-6.2-sol
-  summarization_model_id: anthropic.claude-sonnet-5-5
+  summarization_model_id: anthropic.claude-sonnet-5-6
   greeting_model_id: anthropic.claude-haiku-5-5
   min_score: 0.75                        # 이 점수 이상인 글만 유지
   max_posts: 3                           # 5로 올리려면 KO 예산을 약 4,000자로 조여야 함(design.md §9)
@@ -201,10 +201,10 @@ make install
 cp .env.template .env        # 복사한 뒤 .env 편집
 
 # 특정 주차의 다이제스트 생성·발송
-uv run python -m app.main --end-date 2026-06-03 --recipients you@example.com
+uv run python -m app.main --end-date <last-saturday> --recipients you@example.com
 
 # 또는 Batch 잡으로 제출
-uv run python -m app.run_batch --end-date 2026-06-03 --language ko --recipients you@example.com
+uv run python -m app.run_batch --stage dev --end-date <last-saturday> --language ko --recipients you@example.com
 ```
 
 `--recipients`는 지정한 주소로만 보내고 전달 원장을 읽지도 쓰지도 않습니다. 유효한 주소가

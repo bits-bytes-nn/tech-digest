@@ -91,6 +91,14 @@ class CrawlReport:
         return [s for s in self.sources if s.truncated]
 
     @property
+    def unhealthy(self) -> list[SourceHealth]:
+        """Every source with a problem an operator could act on, once each."""
+        flagged = (
+            self.failed + self.likely_broken + self.pages_unreadable + self.truncated
+        )
+        return [s for s in self.sources if any(s is f for f in flagged)]
+
+    @property
     def total_posts(self) -> int:
         return sum(s.post_count for s in self.sources)
 
@@ -130,6 +138,10 @@ class CrawlReport:
                 f"{s.post_count} post(s) left with only the feed teaser"
                 for s in self.pages_unreadable
             )
+            lines.append("")
+        if self.truncated:
+            lines.append("Feeds that no longer list the start of the window:")
+            lines.extend(f"  - {s.url} [{s.fetcher}]" for s in self.truncated)
             lines.append("")
         if self.empty:
             lines.append("Empty sources (no posts in window):")

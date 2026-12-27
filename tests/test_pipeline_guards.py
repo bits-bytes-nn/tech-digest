@@ -38,7 +38,7 @@ class TestRunBatchRecipients:
         monkeypatch.setattr(
             sys,
             "argv",
-            ["run_batch.py", "--recipients", "me@exmaple", "not-an-address"],
+            ["run_batch.py", "--stage", "dev", "--recipients", "me@exmaple", "bad"],
         )
         with pytest.raises(SystemExit) as exc:
             runpy.run_path(run_batch.__file__, run_name="__main__")

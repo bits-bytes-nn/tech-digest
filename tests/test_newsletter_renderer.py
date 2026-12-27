@@ -257,6 +257,11 @@ class TestNewsletterRendering:
         # defeat the dark-mode rule.
         assert "color: #212121 !important" not in html
 
+    def test_no_stylesheet_comment_is_mailed(self, templates_dir, sample_article_data):
+        renderer = NewsletterRenderer(templates_dir)
+        html = renderer.render_newsletter(self._build_data(sample_article_data))
+        assert "/*" not in html.split("</style>")[0]
+
     def test_content_tables_use_auto_layout_and_wrap(
         self, templates_dir, sample_article_data
     ):
