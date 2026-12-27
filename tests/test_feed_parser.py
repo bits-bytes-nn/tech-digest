@@ -482,11 +482,20 @@ class TestContentContainerSelection:
             is None
         )
 
-    # amazon.science: the <article> holds the post, but related-content rails make
-    # it 16% of the page, so the share rule falls back to <body>.
+    # amazon.science: the <article> holds the post, and related-content rails
+    # leave it a small share of the page.
     SCIENCE_SHAPE = (
-        "<html><body><article>" + ("The short article. " * 30) + "</article>"
-        "<section>" + ("Related research teaser. " * 400) + "</section></body></html>"
+        "<html><body><article><figure><img src='https://x.example/a.png'></figure>"
+        + ("The short article. " * 60)
+        + "</article><section>"
+        + ("Related research teaser. " * 400)
+        + "</section></body></html>"
+    )
+    # Only a teaser-sized wrapper: no container holds the article.
+    WRAPPER_ONLY = (
+        "<html><body><article>A related post.</article><section>"
+        + ("Site text. " * 400)
+        + "</section></body></html>"
     )
 
     def _entry(self, **fields) -> feedparser.FeedParserDict:
@@ -512,16 +521,53 @@ class TestContentContainerSelection:
         # The page holds no article container, so the short feed body stays
         # rather than the site around it, and crawl health counts the page as
         # unreadable: a teaser kept here would otherwise die at the gate silently.
-        self._serve(monkeypatch, self.SCIENCE_SHAPE)
+        self._serve(monkeypatch, self.WRAPPER_ONLY)
         body = "<p>" + ("The short article. " * 30) + "</p>"
         post = post_from_entry(self._entry(content=[{"value": body}]))
         assert post.content == body
         assert post.page_unreadable
 
     def test_a_summary_only_entry_still_takes_the_whole_page(self, monkeypatch):
-        self._serve(monkeypatch, self.SCIENCE_SHAPE)
+        self._serve(monkeypatch, self.WRAPPER_ONLY)
         post = post_from_entry(self._entry(summary="A teaser."))
-        assert "The short article." in visible_text(post.content)
+        assert "Site text." in visible_text(post.content)
+        assert not post.page_unreadable
+
+    def test_a_container_wins_whatever_its_share_of_the_page(self, monkeypatch):
+        self._serve(monkeypatch, self.SCIENCE_SHAPE)
+        post = post_from_entry(self._entry(content=[{"value": "<p>A teaser.</p>"}]))
+        text = visible_text(post.content)
+        assert "The short article." in text
+        assert "Related research teaser." not in text
+
+    def test_a_long_feed_body_without_markup_gives_way_to_its_page(self, monkeypatch):
+        """Amazon Science sends the whole article as plain text; its cards
+        shipped without a single figure."""
+        self._serve(
+            monkeypatch,
+            self.SCIENCE_SHAPE.replace("The short article. ", "The long article. " * 5),
+        )
+        post = post_from_entry(
+            self._entry(content=[{"value": "The long article. " * 200}])
+        )
+        assert post.images == ["https://x.example/a.png"]
+
+    def test_a_lazy_loaded_image_is_read_from_data_src(self, monkeypatch):
+        placeholder = "src='data:image/svg+xml;base64,AA==' data-src='/real.png'"
+        self._serve(
+            monkeypatch,
+            self.SCIENCE_SHAPE.replace("src='https://x.example/a.png'", placeholder),
+        )
+        post = post_from_entry(self._entry(summary="A teaser."))
+        assert post.images == ["https://www.amazon.science/real.png"]
+
+    def test_a_long_plain_feed_body_survives_an_unreadable_page(self, monkeypatch):
+        from app.adapters import feeds as fp
+
+        monkeypatch.setattr(fp, "make_robust_request", lambda url: None)
+        body = "The long article. " * 200
+        post = post_from_entry(self._entry(content=[{"value": body}]))
+        assert post.content == body
         assert not post.page_unreadable
 
     def test_a_full_feed_body_still_takes_a_trusted_container(self, monkeypatch):
@@ -534,7 +580,7 @@ class TestContentContainerSelection:
     def test_without_body_fallback_no_container_yields_empty(self, monkeypatch):
         from app.adapters import feeds as fp
 
-        self._serve(monkeypatch, self.SCIENCE_SHAPE)
+        self._serve(monkeypatch, self.WRAPPER_ONLY)
         assert fp._scrape_full_content("https://x.example/p", body_fallback=False) == ""
 
 

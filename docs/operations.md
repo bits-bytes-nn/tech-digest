@@ -51,14 +51,23 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
    uv run python scripts/put_inference_profiles.py --stage prod
    ```
 
-5. 자기 주소로 시험 발송해 확인합니다. prod에서는 이미 나간 호가 아닌 날짜를 씁니다. 업로드가
-   `newsletters/newsletter-prod-<date>-ko.html`(구독자가 받은 호의 보관본)을 덮어쓰기 때문입니다.
-   `RUN_SUMMARY`의 `build.BUILD_COMMIT`이 배포한 커밋과 같은지 봅니다. IAM을 바꿨다면 시험 발송까지
+5. 배포한 스테이지로 시험 발송해 확인합니다. `--recipients` 실행은 보관본을 `newsletters/tests/`에
+   따로 올리고 원장을 건드리지 않으므로, 이미 나간 호의 날짜를 써도 됩니다. `RUN_SUMMARY`의 `build.BUILD_COMMIT`이 배포한 커밋과 같은지 봅니다. IAM을 바꿨다면 시험 발송까지
    마쳐야 끝난 것입니다.
 
    ```bash
-   uv run python -m app.run_batch --end-date <날짜> --language ko --recipients you@example.com
+   uv run python -m app.run_batch --stage prod --end-date <날짜> --language ko --recipients you@example.com
    ```
+
+### 되돌리기
+
+이미지는 로컬 트리에서 만들어지므로, 이전 커밋을 체크아웃해 다시 배포하는 것이 되돌리기입니다.
+
+1. `RUN_SUMMARY`의 `build`에서 마지막으로 정상이던 실행의 `BUILD_COMMIT`을 찾아 체크아웃합니다.
+2. 그 뒤로 stage 설정을 바꿨다면 설정도 되돌립니다. 설정은 Git에 없으므로, 같은 `build`의
+   `BUILD_CONFIG_SHA256`이 `shasum -a 256 app/configs/config-<stage>.yaml`의 앞 12자리와 같은지
+   확인합니다.
+3. 위의 배포 3번과 5번을 그대로 합니다.
 
 ### 실행 누락 경보를 처음 만들 때
 
@@ -81,7 +90,7 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 | --- | --- | --- |
 | Batch `FAILED` 이벤트 | 잡이 실패했거나 RUNNABLE 한도를 넘겨 취소됨 | 로그 그룹의 마지막 스트림, 잡의 `statusReason`. 종료 코드 1은 앱이 이미 실패 알림을 보낸 실패라 재시도하지 않습니다 |
 | `...-batch-job-failed-undelivered` | FAILED 알림을 SNS로 배달하지 못함 | 토픽 정책(EventBridge 허용 문)과 토픽 존재 여부, 그리고 Batch 콘솔에서 실패한 잡 |
-| `...-schedule-dlq` | 예약 호출이 대상에 배달되지 못해 데드레터 큐로 감(새 메시지마다 울림) | 큐의 메시지 본문(오류 사유), 잡 큐·정의가 살아 있는지. 그 주 호는 수동으로 실행하고, 원인을 본 메시지는 큐에서 지웁니다 |
+| `...-schedule-dlq` | 예약 호출이 대상에 배달되지 못해 데드레터 큐로 감(새 메시지마다 울림) | 큐의 메시지 본문(오류 사유), 잡 큐·정의가 살아 있는지. 그 주 호는 [수동으로 보내고](#발송), 원인을 본 메시지는 큐에서 지웁니다 |
 | `...-missing-run` | 지난 7일에 시작한 실행이 없음 | 스케줄 규칙이 켜져 있는지, 잡이 제출됐는지, RUNNABLE에 머물러 있는지. 실행일에 울렸다가 한 시간 안에 풀리면 시작이 지난주보다 늦어진 것입니다. 스케줄을 옮긴 뒤에는 위의 첫 배포 때처럼 데이터 하나를 넣습니다 |
 | 예산 메일(`tech-digest-<stage>-monthly`) | `Project` 태그 비용이 월 예산의 80%를 넘었거나 예측이 100%를 넘음 | Cost Explorer에서 `Project` 태그로 서비스별 비용 |
 | 비용 이상 메일 | 하루 예산치 이상의 이상 비용 | 같은 방법으로 원인 서비스와 사용 유형 |
@@ -103,6 +112,15 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
   내리기 전에 본문 추출부터 확인하세요. 그다음에 `scraping.min_content_length`를 조정합니다.
 
 ### 발송
+
+- **정기 발송을 놓쳤을 때:** 원래 발행일을 주고 수신자 없이 돌립니다. 날짜를 빼면 수집 기간과 원장이
+  오늘 날짜로 바뀝니다. 일부에게만 나간 호도 같은 명령으로 마칩니다. 원장이 이미 받은 사람을
+  건너뛰므로 두 번 가지 않습니다. 글은 다시 고르고 요약하므로, 앞서 받은 사람의 호와 문장이
+  다를 수 있습니다.
+
+  ```bash
+  uv run python -m app.run_batch --stage prod --end-date <발행일> --language ko
+  ```
 
 - **일부러 같은 호를 다시 보내야 할 때:** 특정 주소로만 보내려면 `--recipients you@example.com`을
   씁니다. 지정 발송은 원장을 읽지도 쓰지도 않으므로 몇 번이든 됩니다. **목록 전체에** 다시 보내려면
@@ -131,4 +149,5 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
   "CDK synth (validate infra)", "Docker build & import check", "Secret scan"이며(엄격 모드),
   관리자에게도 적용됩니다. 의존성 감사는 PR과 무관한 새 권고로도 실패하므로 필수에서 뺐습니다. PR은
   리베이스 머지합니다.
-- 시험 발송은 자기 주소로만 합니다(`--recipients`). 목록 발송은 정기 실행만 합니다.
+- 시험 발송은 자기 주소로만 합니다(`--recipients`). 목록 발송은 정기 실행과, 놓친 호를 복구할 때만
+  합니다.

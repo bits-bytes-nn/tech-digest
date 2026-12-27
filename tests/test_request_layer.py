@@ -381,3 +381,8 @@ class TestEmailRenderableImage:
         from app.adapters.http import probe_email_image
 
         assert probe_email_image("javascript:alert(1)") is None
+
+
+def test_no_encoding_is_requested_that_requests_cannot_decode():
+    """A hand-written "br" got Brotli bytes back, which parsed to an empty page."""
+    assert "accept-encoding" not in {k.lower() for k in http.REQUEST_HEADERS}

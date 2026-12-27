@@ -3,6 +3,13 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-27: gaps readers and operators would hit.
+  - Mail: wide tables scroll inside the card on a phone, long code no longer widens the message, and alt
+    text is readable in dark mode with images blocked.
+  - Crawl: pages served as Brotli are readable again; Amazon Science posts keep their figures.
+  - Alerts: a week with nothing to ship and a feed that misses the start of the window are reported; a
+    test send no longer counts for the missing-run alarm.
+  - `app.run_batch` requires `--stage`; the runbook gains missed-issue and rollback procedures.
 - 2026-12-27: Claude Sonnet 5.6 and Opus 5.6 are in the model catalog, and summaries move from
   Sonnet 5.5 to Sonnet 5.6. The Korean prompt now says which terms may stay in English. Opus 5.6
   and Fable 5.x need the account's Bedrock data retention mode `aws_review`, now set in us-west-2.

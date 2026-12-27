@@ -104,19 +104,18 @@ def maybe_send_model_failure_alert(
     )
 
 
-def maybe_send_empty_digest_alert(
+def send_empty_digest_alert(
     alarms: AlarmPublisher,
     project: str,
     crawl_report: CrawlReport,
     filtered_out_posts: list[tuple[Post, str]],
 ) -> None:
-    """Alert when posts were collected but none survived filtering, so the run
-    produced an empty digest and sent no email. A genuinely empty crawl (nothing
-    collected at all) is not alarm-worthy here — crawl-health alerts cover source
-    failures. The reason breakdown lets the reader tell a mass model failure
-    (e.g. every call rejected) from an unusually strict but healthy week."""
-    if crawl_report.total_posts == 0 or not filtered_out_posts:
-        return
+    """Alert when the run has no post to ship, so no email goes out.
+
+    The run still exits 0, and readers miss a week whatever the cause: a mass
+    model failure, a strict week, or a crawl in which every source was healthy
+    and quiet, which raises no crawl-health alert. The counts and the reason
+    breakdown tell them apart."""
     reason_counts: dict[str, int] = {}
     for _post, reason in filtered_out_posts:
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
@@ -135,7 +134,8 @@ def maybe_send_empty_digest_alert(
             "Collected": str(crawl_report.total_posts),
             "Survived filtering": "0",
             "Filtered out": str(len(filtered_out_posts)),
-            "Reasons": breakdown,
+            "Reasons": breakdown or "nothing was collected in the date window",
+            "Crawl health": crawl_report.summary_line(),
         },
     )
 
@@ -230,10 +230,10 @@ def send_crawl_health_alert(
     crawl_report: CrawlReport,
     expected_flaky: list[str],
 ) -> None:
-    """Notify when a crawl source failed, produced nothing to filter, or left
-    every post without its article page.
+    """Notify when a crawl source failed, produced nothing to filter, left every
+    post without its article page, or no longer listed the start of the window.
 
-    Two triggers, and the second one is the point. A FAILED source is loud — the
+    The second trigger is the point. A FAILED source is loud — the
     fetch itself errored. A source that fetched fine and offered ZERO items is just
     as broken (a moved feed, a scraper whose selector stopped matching) but would
     read as one more EMPTY source among many. ``CrawlReport.likely_broken`` separates it
@@ -246,8 +246,8 @@ def send_crawl_health_alert(
     normal week is an alarm nobody reads, which is the same failure ``expected_flaky_urls`` exists to
     prevent.
 
-    Sources listed in ``scraping.expected_flaky_urls`` are excluded from BOTH
-    triggers (they still appear in the report body): a source that fails every
+    Sources listed in ``scraping.expected_flaky_urls`` are excluded from every
+    trigger (they still appear in the report body): a source that fails every
     week by design would make an alarm that always fires, hiding the one that
     means something.
     """
@@ -262,12 +262,9 @@ def send_crawl_health_alert(
     failed = unexpected(crawl_report.failed)
     broken = unexpected(crawl_report.likely_broken)
     unreadable = unexpected(crawl_report.pages_unreadable)
-    if not failed and not broken and not unreadable:
-        suppressed = (
-            crawl_report.failed
-            + crawl_report.likely_broken
-            + crawl_report.pages_unreadable
-        )
+    truncated = unexpected(crawl_report.truncated)
+    if not (failed or broken or unreadable or truncated):
+        suppressed = crawl_report.unhealthy
         if suppressed:
             logger.info(
                 "All %d unhealthy source(s) are configured as expected-flaky; "
@@ -284,11 +281,13 @@ def send_crawl_health_alert(
         # The feed is fine but its posts never reach the summarizer: check
         # whether the site now blocks the crawler (a 403 or a bot challenge).
         "Unreadable article pages": str(len(unreadable)),
+        # Posts from the start of the window may have scrolled off the feed.
+        "Truncated feeds": str(len(truncated)),
         "Summary": crawl_report.summary_line(),
         "Detail": crawl_report.format_alert(),
     }
-    if broken or unreadable:
-        fields["Check these"] = ", ".join(s.url for s in broken + unreadable)
+    if check := list(dict.fromkeys(s.url for s in broken + unreadable + truncated)):
+        fields["Check these"] = ", ".join(check)
     _publish_alarm(
         alarms,
         project=project,

@@ -29,10 +29,10 @@ from app.adapters.http import probe_email_image
 from app.adapters.rendering import NewsletterBuilder
 from app.application.alerts import (
     maybe_send_clipped_newsletter_alert,
-    maybe_send_empty_digest_alert,
     maybe_send_model_failure_alert,
     maybe_send_partial_delivery_alert,
     send_crawl_health_alert,
+    send_empty_digest_alert,
     send_failure_notification,
     send_no_recipients_alert,
 )
@@ -109,9 +109,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
         recipients = event.get("RECIPIENTS")
         # Resolved once so every stage (filtering, greeting, filenames) agrees.
         language = Language(language_str) if language_str else Language.KO
+        # Only a run for the list counts for the missing-run alarm: a test send
+        # would hide a missed issue for the next seven days.
         logger.info(
             "%s end_date=%s language=%s",
-            RUN_STARTED_LOG_MARKER,
+            RUN_STARTED_LOG_MARKER if recipients is None else "Test run started",
             end_date_str or "default",
             language.value,
         )
@@ -140,11 +142,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
             if is_running_in_aws() and topic_arn
             else None
         )
-        if alarms and (
-            crawl_report.failed
-            or crawl_report.likely_broken
-            or crawl_report.pages_unreadable
-        ):
+        if alarms and crawl_report.unhealthy:
             send_crawl_health_alert(
                 alarms,
                 config.resources.project_name,
@@ -152,12 +150,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
                 config.scraping.expected_flaky_urls,
             )
         if not posts:
-            # Distinguish "nothing survived filtering" from "nothing was
-            # collected". The former — especially when every post was dropped by
-            # a model error — is a silent failure worth alerting on, since the
-            # run still exits successfully and no email goes out.
             if alarms:
-                maybe_send_empty_digest_alert(
+                send_empty_digest_alert(
                     alarms,
                     config.resources.project_name,
                     crawl_report,
