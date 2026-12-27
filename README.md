@@ -109,7 +109,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API key (a SecureString you put yourself) and Batch
   queue/definition names.
 - **SES**. newsletter delivery. **SNS** — alerts, sent only when something goes wrong.
-- **Bedrock (us-west-2)**. GPT-6.2 Sol (filter, editorial tie ranking), Claude Sonnet 5.5
+- **Bedrock (us-west-2)**. GPT-6.2 Sol (filter, editorial tie ranking), Claude Sonnet 5.6
   (summarize, review, shortening), Claude Haiku 5.5 (greeting, title casing and output
   repair). Calls go through the Bedrock Runtime Converse/InvokeModel APIs. Any model in the `LanguageModelId`
   catalog in [`app/domain/constants.py`](./app/domain/constants.py) is selectable per

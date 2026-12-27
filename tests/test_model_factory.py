@@ -547,6 +547,8 @@ class TestCrossRegionResolution:
 
 
 NEW_GENERATION = [
+    LanguageModelId.CLAUDE_V5_6_SONNET,
+    LanguageModelId.CLAUDE_V5_6_OPUS,
     LanguageModelId.CLAUDE_V5_5_HAIKU,
     LanguageModelId.CLAUDE_V5_5_SONNET,
     LanguageModelId.CLAUDE_V5_5_OPUS,
@@ -558,12 +560,16 @@ NEW_GENERATION = [
 # "disabled" and names "between_tools" in the error; Opus 5.5 400s on both;
 # Fable 5.1's model card says thinking "cannot be disabled" (5.2 is assumed to
 # match: the account's data-retention mode refuses every request to it).
+# Sonnet 5.6 400s on both (2026-12-27); Opus 5.6 is refused like Fable, and its
+# model card says thinking "cannot be disabled".
 THINKING_OFF = {
     LanguageModelId.CLAUDE_V5_SONNET: {"type": "disabled"},
     LanguageModelId.CLAUDE_V5_OPUS: {"type": "disabled"},
     LanguageModelId.CLAUDE_V5_5_HAIKU: {"type": "disabled"},
     LanguageModelId.CLAUDE_V5_5_SONNET: {"type": "between_tools"},
     LanguageModelId.CLAUDE_V5_5_OPUS: None,
+    LanguageModelId.CLAUDE_V5_6_SONNET: None,
+    LanguageModelId.CLAUDE_V5_6_OPUS: None,
     LanguageModelId.CLAUDE_V5_1_FABLE: None,
     LanguageModelId.CLAUDE_V5_2_FABLE: None,
 }
@@ -635,6 +641,8 @@ class TestClaude55AndFable51:
             (LanguageModelId.CLAUDE_V5_5_HAIKU, "anthropic.claude-haiku-5-5"),
             (LanguageModelId.CLAUDE_V5_5_SONNET, "anthropic.claude-sonnet-5-5"),
             (LanguageModelId.CLAUDE_V5_5_OPUS, "anthropic.claude-opus-5-5"),
+            (LanguageModelId.CLAUDE_V5_6_SONNET, "anthropic.claude-sonnet-5-6"),
+            (LanguageModelId.CLAUDE_V5_6_OPUS, "anthropic.claude-opus-5-6"),
             (LanguageModelId.CLAUDE_V5_1_FABLE, "anthropic.claude-fable-5-1"),
             (LanguageModelId.CLAUDE_V5_2_FABLE, "anthropic.claude-fable-5-2"),
         ],

@@ -981,7 +981,9 @@ avoid speculation.
 - Ensure all code uses <pre><code> blocks
 - 목록은 <ul><li>·<ol><li>로 쓰고, 줄 앞에 "-"·"•"를 붙이지 마세요
 - Make technical explanations accessible but accurate
-- Write content in Korean; keep a technical term in English when the Korean rendering would be awkward
+- 본문은 한국어로 쓰세요. 한국어로 통용되는 말은 한국어로 씁니다(management account → 관리 계정,
+  usage type → 사용 유형, automation → 자동화). 영어로 두는 것은 제품·기능 이름, 코드 식별자, 한국어로
+  옮기면 뜻이 흐려지는 용어뿐입니다
 - 한 개념에는 처음 고른 용어 하나만 쓰세요. 같은 구성 요소를 "추론"과 "인퍼런스"처럼 번갈아 부르지 마세요
 - No meta-commentary about following these instructions
 

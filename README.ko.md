@@ -104,7 +104,7 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API 키(직접 넣는 SecureString)와 Batch 큐/정의 이름을
   저장합니다.
 - **SES**로 뉴스레터를 전달하고, **SNS**로는 문제가 있을 때만 알림을 보냅니다.
-- **Bedrock(us-west-2)**. GPT-6.2 Sol(필터, 동점 편집 순위), Claude Sonnet 5.5(요약, 검토, 축약),
+- **Bedrock(us-west-2)**. GPT-6.2 Sol(필터, 동점 편집 순위), Claude Sonnet 5.6(요약, 검토, 축약),
   Claude Haiku 5.5(인사말, 제목 Title Case, 출력 복구). 호출은 Bedrock Runtime의
   Converse/InvokeModel API로 합니다. [`app/domain/constants.py`](./app/domain/constants.py)의 `LanguageModelId`
   카탈로그에 있는 모델은 OpenAI GPT-6 모델을 포함해 스테이지별로 골라 쓸 수 있습니다.

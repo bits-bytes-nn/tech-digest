@@ -56,7 +56,7 @@ summarization:
   # LanguageModelId works here.
   filtering_model_id: openai.gpt-6.2-sol
   filtering_enable_thinking: False
-  summarization_model_id: anthropic.claude-sonnet-5-5
+  summarization_model_id: anthropic.claude-sonnet-5-6
   summarization_enable_thinking: False
   greeting_model_id: anthropic.claude-haiku-5-5
   max_concurrency: 5
@@ -112,9 +112,9 @@ summarization:
   # summarization_thinking_budget_tokens: 8192
   # Reasoning depth for newer models (Sonnet 5+ / Opus 4.7+ / Fable 5.x / GPT-6.x):
   #   low | medium | high | xhigh | max
-  # Blank = model default ("medium" on Opus 5.5, Haiku 5.5 and the GPT models, "high"
+  # Blank = model default ("medium" on Opus / Sonnet 5.6, Opus 5.5, Haiku 5.5 and the GPT models, "high"
   # elsewhere). Applies only while thinking is on — except on models that cannot
-  # stop thinking (Opus 5.5, Fable 5.x, GPT-6.1 / 6.2 Sol, the Astra models), which get it
+  # stop thinking (Opus / Sonnet 5.6, Opus 5.5, Fable 5.x, GPT-6.1 / 6.2 Sol, the Astra models), which get it
   # with *_enable_thinking False too. Ignored by the budget-thinking models
   # (Haiku 4.5, Sonnet 4.6, Opus 4.5 / 4.6).
   thinking_effort:
