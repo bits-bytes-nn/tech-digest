@@ -40,8 +40,8 @@ Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로
   허용 목록으로 빼서 알림이 오면 늘 손쓸 일이 있게 합니다.
 - **관리형 인프라**. EC2 스팟을 먼저 쓰고 온디맨드로 넘어가는 AWS Batch 위에서 돌아가며,
   EventBridge로 스케줄링하고 AWS CDK로 코드화합니다.
-- **이메일 템플릿**. 다크모드, 소스별 로고, 점수 배지, 캡션 달린 이미지, 그리고
-  완전히 현지화된 UI 문구(KO/EN)를 갖춘 반응형 HTML 템플릿을 Amazon SES로 전달합니다.
+- **이메일 템플릿**. 다크모드, 소스별 로고, 점수 배지, 캡션 달린 이미지를 갖춘
+  반응형 HTML 템플릿을 Amazon SES로 전달합니다.
 - **멱등한 발송**. 호마다 어떤 수신자에게 전달됐는지를 S3 원장에 기록하므로, 재시도된
   실행(스팟 회수, OOM 등)이 같은 호를 두 번 보내지 않고 아직 못 받은 독자에게만
   보냅니다.
@@ -204,7 +204,7 @@ cp .env.template .env        # 복사한 뒤 .env 편집
 uv run python -m app.main --end-date <last-saturday> --recipients you@example.com
 
 # 또는 Batch 잡으로 제출
-uv run python -m app.run_batch --stage dev --end-date <last-saturday> --language ko --recipients you@example.com
+uv run python -m app.run_batch --stage dev --end-date <last-saturday> --recipients you@example.com
 ```
 
 `--recipients`는 지정한 주소로만 보내고 전달 원장을 읽지도 쓰지도 않습니다. 유효한 주소가

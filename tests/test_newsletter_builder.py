@@ -10,7 +10,6 @@ from typing import ClassVar
 import pytest
 
 from app.adapters.rendering import NewsletterBuilder
-from app.domain.constants import Language
 from app.domain.newsletter import BuildConfiguration
 
 LOGOS = {
@@ -57,7 +56,6 @@ def _config(**overrides) -> BuildConfiguration:
     base = {
         "stage": "dev",
         "date_suffix": "2026-06-01",
-        "language": Language.KO,
         "header_title": "Weekly AI Tech Blog Digest",
         "header_description": "desc",
         "header_thumbnail": "https://cdn.example.com/peccy.png",
@@ -116,7 +114,7 @@ class TestArticleOrdering:
         )
 
         builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01", Language.KO)
+        articles = builder._load_articles("2026-06-01")
         assert [a.title for a in articles] == [
             "Best Meta Post",
             "Mid Google Post",
@@ -133,7 +131,7 @@ class TestArticleOrdering:
             day, title="Newer", source="aws", score=0.85, published="2026-06-01"
         )
         builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01", Language.KO)
+        articles = builder._load_articles("2026-06-01")
         assert [a.title for a in articles] == ["Newer", "Older"]
 
     def test_impact_breaks_score_ties_before_recency(self, digest_dirs, templates_dir):
@@ -157,7 +155,7 @@ class TestArticleOrdering:
             impact=3,
         )
         builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01", Language.KO)
+        articles = builder._load_articles("2026-06-01")
         assert [a.title for a in articles] == ["Major", "Minor"]
 
     def test_rendered_issue_shows_the_lead_article_first(
@@ -182,7 +180,7 @@ class TestArticleOrdering:
 
 
 class TestBuildOutputs:
-    def test_reading_time_injected_per_language(self, digest_dirs, templates_dir):
+    def test_reading_time_injected(self, digest_dirs, templates_dir):
         inputs, outputs = digest_dirs
         day = inputs / "2026-06-01"
         _write_post(
@@ -194,7 +192,7 @@ class TestBuildOutputs:
             summary="<p>" + "가" * 900 + "</p>",
         )
         builder = _builder(inputs, outputs, templates_dir)
-        ko = builder._load_articles("2026-06-01", Language.KO)
+        ko = builder._load_articles("2026-06-01")
         assert ko[0].reading_minutes == 2
 
     def test_filename_carries_stage_date_and_language(self, digest_dirs, templates_dir):
@@ -207,13 +205,13 @@ class TestBuildOutputs:
             published="2026-06-01",
         )
         builder = _builder(inputs, outputs, templates_dir)
-        path, _ = builder.build(_config(stage="prod", language=Language.EN))
-        assert path.name == "newsletter-prod-2026-06-01-en.html"
+        path, _ = builder.build(_config(stage="prod"))
+        assert path.name == "newsletter-prod-2026-06-01-ko.html"
 
     def test_missing_input_dir_yields_no_articles(self, digest_dirs, templates_dir):
         inputs, outputs = digest_dirs
         builder = _builder(inputs, outputs, templates_dir)
-        assert builder._load_articles("2099-01-01", Language.KO) == []
+        assert builder._load_articles("2099-01-01") == []
 
     def test_unparseable_article_file_skipped_not_fatal(
         self, digest_dirs, templates_dir
@@ -223,7 +221,7 @@ class TestBuildOutputs:
         _write_post(day, title="Good", source="aws", score=0.85, published="2026-06-01")
         (day / "broken.json").write_text("{not json", encoding="utf-8")
         builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01", Language.KO)
+        articles = builder._load_articles("2026-06-01")
         assert [a.title for a in articles] == ["Good"]
 
 
@@ -296,7 +294,6 @@ class TestChromeDefaultsAreReachable:
             "2026-08-19",
             "intro",
             _Cfg(),
-            Language.KO,
         )
         assert (
             captured["config"].header_title

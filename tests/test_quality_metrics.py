@@ -303,9 +303,8 @@ class TestToneRulesAreInThePrompt:
     @staticmethod
     def _template() -> str:
         from app.application.prompts.prompts import SummarizationPrompt
-        from app.domain.constants import Language
 
-        return SummarizationPrompt._human_prompt_template[Language.KO]
+        return SummarizationPrompt.human_prompt_template
 
     @pytest.mark.parametrize("phrase", ["번역투", "을 통해", "에 대한", "제공합니다"])
     def test_translationese_rules_are_stated(self, phrase):
@@ -324,14 +323,6 @@ class TestToneRulesAreInThePrompt:
     )
     def test_cliche_rules_are_stated(self, phrase):
         assert phrase in self._template()
-
-    def test_english_template_bans_its_own_filler(self):
-        from app.application.prompts.prompts import SummarizationPrompt
-        from app.domain.constants import Language
-
-        template = SummarizationPrompt._human_prompt_template[Language.EN]
-        for phrase in ("groundbreaking", "not just X, it's Y", "let's dive in"):
-            assert phrase in template
 
 
 class TestReport:
@@ -365,27 +356,24 @@ class TestRubricMatchesThePrompt:
 
     def test_length_band_matches_the_korean_prompt(self):
         from app.application.prompts.prompts import SummarizationPrompt
-        from app.domain.constants import Language
 
-        template = SummarizationPrompt._human_prompt_template[Language.KO]
+        template = SummarizationPrompt.human_prompt_template
         low, high = KO_LENGTH_BAND
         assert f"{low:,}~{high:,}자" in template
 
     def test_lede_band_matches_the_korean_prompt(self):
         from app.application.prompts.prompts import SummarizationPrompt
-        from app.domain.constants import Language
         from app.domain.quality_metrics import KO_LEDE_BAND
 
-        template = SummarizationPrompt._human_prompt_template[Language.KO]
+        template = SummarizationPrompt.human_prompt_template
         low, high = KO_LEDE_BAND
         assert f"{low}~{high}자" in template
 
     @pytest.mark.parametrize("phrase", ["측정값", "표", "코드"])
     def test_specificity_rules_are_actually_in_the_prompt(self, phrase):
         from app.application.prompts.prompts import SummarizationPrompt
-        from app.domain.constants import Language
 
-        assert phrase in SummarizationPrompt._human_prompt_template[Language.KO]
+        assert phrase in SummarizationPrompt.human_prompt_template
 
 
 class TestSpecificitySaturationIsReachable:

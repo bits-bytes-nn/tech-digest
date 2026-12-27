@@ -315,10 +315,7 @@ class TestImageCaptions:
         assert dropped and "invented.png" not in cleaned
         assert "<p>Body</p>" in cleaned
 
-    def test_prompts_ask_for_a_caption_in_both_languages(self):
+    def test_the_prompt_asks_for_a_caption(self):
         from app.application.prompts.prompts import SummarizationPrompt
-        from app.domain.constants import Language
 
-        for language in (Language.EN, Language.KO):
-            template = SummarizationPrompt._human_prompt_template[language]
-            assert "figcaption" in template, language
+        assert "figcaption" in SummarizationPrompt.human_prompt_template

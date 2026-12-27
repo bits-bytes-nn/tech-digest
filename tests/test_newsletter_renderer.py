@@ -6,7 +6,6 @@ from __future__ import annotations
 import pytest
 
 from app.adapters.rendering import NewsletterRenderer
-from app.domain.constants import Language
 from app.domain.newsletter import (
     GMAIL_CLIP_BYTES,
     Article,
@@ -125,22 +124,15 @@ class TestCollapseHtmlWhitespace:
 
 class TestReadingTime:
     def test_korean_counted_in_characters(self):
-        assert estimate_reading_minutes("<p>" + "가" * 900 + "</p>", Language.KO) == 2
-
-    def test_english_counted_in_words(self):
-        assert (
-            estimate_reading_minutes("<p>" + "word " * 400 + "</p>", Language.EN) == 2
-        )
+        assert estimate_reading_minutes("<p>" + "가" * 900 + "</p>") == 2
 
     def test_never_zero(self):
-        assert estimate_reading_minutes("", Language.KO) == 1
-        assert estimate_reading_minutes("<p>짧다</p>", Language.KO) == 1
+        assert estimate_reading_minutes("") == 1
+        assert estimate_reading_minutes("<p>짧다</p>") == 1
 
 
 class TestNewsletterRendering:
-    def _build_data(
-        self, article_data, language: Language = Language.KO
-    ) -> NewsletterData:
+    def _build_data(self, article_data) -> NewsletterData:
         return NewsletterData(
             header=Header(
                 title="Weekly AI Tech Blog Digest",
@@ -150,39 +142,15 @@ class TestNewsletterRendering:
             section=Section(introduction="Hello friends!"),
             articles=[Article.model_validate(article_data)],
             footer=Footer(title="Thanks for reading."),
-            language=language,
         )
-
-    def test_language_attribute_follows_the_issue_language(
-        self, templates_dir, sample_article_data
-    ):
-        """Regression: the template read ``data.language``, which NewsletterData
-        never had, so an English issue still declared lang="ko"."""
-        renderer = NewsletterRenderer(templates_dir)
-        html = renderer.render_newsletter(
-            self._build_data(sample_article_data, Language.EN)
-        )
-        assert 'lang="en"' in html
-        assert "Language.EN" not in html  # the enum must serialize to its value
 
     def test_chrome_localized_for_korean(self, templates_dir, sample_article_data):
         renderer = NewsletterRenderer(templates_dir)
-        html = renderer.render_newsletter(
-            self._build_data(sample_article_data, Language.KO)
-        )
+        html = renderer.render_newsletter(self._build_data(sample_article_data))
         assert "원문 보기" in html
         assert "읽는 시간" in html
         assert "Published on" not in html
         assert "Additional resources for reference" not in html
-
-    def test_chrome_localized_for_english(self, templates_dir, sample_article_data):
-        renderer = NewsletterRenderer(templates_dir)
-        html = renderer.render_newsletter(
-            self._build_data(sample_article_data, Language.EN)
-        )
-        assert "Read the original" in html
-        assert "min read" in html
-        assert "원문 보기" not in html
 
     def test_one_liner_rendered_and_escaped(self, templates_dir, sample_article_data):
         sample_article_data["one_liner"] = "Cuts latency 40% <not-a-tag>"
@@ -407,7 +375,6 @@ class TestClipBudget:
             section=Section(introduction="안녕 친구들! 난 Peccy야 😎 " + "글" * 120),
             articles=articles,
             footer=Footer(title="구독해 주셔서 감사합니다."),
-            language=Language.KO,
         )
 
     # The budget and max_posts are a PAIR: summary length is calibrated for the
@@ -462,24 +429,11 @@ class TestStandaloneArticlePage:
 
     def test_shares_the_newsletter_styling(self, templates_dir, sample_article_data):
         renderer = NewsletterRenderer(templates_dir)
-        html = renderer.render_article(
-            Article.model_validate(sample_article_data), Language.KO
-        )
+        html = renderer.render_article(Article.model_validate(sample_article_data))
         assert "prefers-color-scheme: dark" in html
         assert 'lang="ko"' in html
         assert 'role="article"' in html
         assert "table-layout: auto" in html
-
-    def test_labels_follow_the_requested_language(
-        self, templates_dir, sample_article_data
-    ):
-        renderer = NewsletterRenderer(templates_dir)
-        assert "원문 보기" in renderer.render_article(
-            Article.model_validate(sample_article_data), Language.KO
-        )
-        assert "Read the original" in renderer.render_article(
-            Article.model_validate(sample_article_data), Language.EN
-        )
 
 
 class TestArticleSourceLabel:
@@ -506,6 +460,5 @@ class TestArticleSourceLabel:
 class TestBuildConfiguration:
     def test_defaults(self):
         config = BuildConfiguration(first_section_intro="hi")
-        assert config.language == Language.KO
         assert config.stage == "dev"
         assert config.save_individual_articles is False

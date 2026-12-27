@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from markupsafe import escape
 from pydantic import BaseModel, Field, computed_field, field_validator
 
-from app.domain.constants import Language
+from app.domain.constants import ISSUE_LANGUAGE
 from app.domain.post import is_safe_url, try_parse_published_date
 
 # Gmail (and several other clients) truncate a message body larger than this,
@@ -18,9 +18,6 @@ from app.domain.post import is_safe_url, try_parse_published_date
 # loudly rather than letting the tail silently disappear from readers' inboxes.
 GMAIL_CLIP_BYTES: int = 102_400
 
-# Reading speed used for the per-card "N min read" estimate, per language.
-# Korean is counted in characters and English in words; both are deliberately
-# conservative for dense technical prose.
 # Source keys whose display name is not their title case (logo alt text).
 SOURCE_LABELS: dict[str, str] = {
     "aws": "AWS",
@@ -28,31 +25,19 @@ SOURCE_LABELS: dict[str, str] = {
     "linkedin": "LinkedIn",
     "nvidia": "NVIDIA",
 }
-READING_SPEED: dict[Language, tuple[str, int]] = {
-    Language.KO: ("chars", 450),
-    Language.EN: ("words", 200),
-}
 
-# Reader-facing chrome, per language. Previously hardcoded English in the
-# templates, which left a Korean digest with "Published on" / "View More" /
-# "Additional resources for reference" labels around Korean content.
-UI_LABELS: dict[Language, dict[str, str]] = {
-    Language.KO: {
-        "published_on": "발행",
-        "view_more": "원문 보기",
-        "resources": "함께 볼 자료",
-        "reading_time": "읽는 시간 {minutes}분",
-        "relevance": "관련도 점수",
-        "logo": "로고",
-    },
-    Language.EN: {
-        "published_on": "Published on",
-        "view_more": "Read the original",
-        "resources": "Further reading",
-        "reading_time": "{minutes} min read",
-        "relevance": "Relevance score",
-        "logo": "logo",
-    },
+# Characters per minute for the card's reading time, conservative for dense
+# technical Korean.
+READING_SPEED: int = 450
+
+# Reader-facing chrome around the summaries.
+UI_LABELS: dict[str, str] = {
+    "published_on": "발행",
+    "view_more": "원문 보기",
+    "resources": "함께 볼 자료",
+    "reading_time": "읽는 시간 {minutes}분",
+    "relevance": "관련도 점수",
+    "logo": "로고",
 }
 
 _WHITESPACE_RUN_WITH_NEWLINE = re.compile(r"[ \t]*\r?\n[ \t\r\n]*")
@@ -82,12 +67,10 @@ def collapse_html_whitespace(html: str) -> str:
     return "".join(parts)
 
 
-def estimate_reading_minutes(html: str, language: Language) -> int:
+def estimate_reading_minutes(html: str) -> int:
     """Minutes to read an article card's rendered summary (minimum 1)."""
     text = BeautifulSoup(html or "", "html.parser").get_text(separator=" ", strip=True)
-    unit, per_minute = READING_SPEED.get(language, READING_SPEED[Language.EN])
-    amount = len(text) if unit == "chars" else len(text.split())
-    return max(1, round(amount / per_minute)) if amount else 1
+    return max(1, round(len(text) / READING_SPEED))
 
 
 def normalize_date(v: str) -> str:
@@ -176,18 +159,8 @@ class NewsletterData(BaseModel):
     section: Section
     articles: list[Article]
     footer: Footer
-    # The template read ``data.language`` to set <html lang="...">, but the field
-    # never existed, so every issue — including English ones — silently fell back
-    # to the ``| default('ko')`` filter. Screen readers and client-side
-    # translation both key off that attribute.
-    language: Language = Language.KO
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def labels(self) -> dict[str, str]:
-        """Reader-facing chrome in the issue's language (single source of truth
-        for both the newsletter and the standalone-article templates)."""
-        return UI_LABELS.get(self.language, UI_LABELS[Language.EN])
+    language: str = ISSUE_LANGUAGE
+    labels: dict[str, str] = Field(default_factory=lambda: dict(UI_LABELS))
 
 
 class BuildConfiguration(BaseModel):
@@ -197,7 +170,6 @@ class BuildConfiguration(BaseModel):
     date_suffix: str = Field(
         default_factory=lambda: datetime.now(UTC).strftime("%Y-%m-%d")
     )
-    language: Language = Language.KO
     # Used when the stage config leaves a chrome field unset. The intro has no
     # default: main always supplies the greeting or its fixed fallback.
     header_title: str = "Weekly AI Tech Blog Digest"

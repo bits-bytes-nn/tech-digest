@@ -47,7 +47,6 @@ from app.domain.constants import (
     RUN_STARTED_LOG_MARKER,
     AppConstants,
     EnvVars,
-    Language,
     LocalPaths,
     SSMParams,
 )
@@ -105,17 +104,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
     try:
         _setup_aws_env(config, default_boto_session)
         end_date_str = event.get("END_DATE")
-        language_str = event.get("LANGUAGE")
         recipients = event.get("RECIPIENTS")
-        # Resolved once so every stage (filtering, greeting, filenames) agrees.
-        language = Language(language_str) if language_str else Language.KO
         # Only a run for the list counts for the missing-run alarm: a test send
         # would hide a missed issue for the next seven days.
         logger.info(
-            "%s end_date=%s language=%s",
+            "%s end_date=%s",
             RUN_STARTED_LOG_MARKER if recipients is None else "Test run started",
             end_date_str or "default",
-            language.value,
         )
         posts, date_suffix, filtered_out_posts, crawl_report = fetch_and_filter_posts(
             config,
@@ -123,13 +118,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
             models,
             probe_email_image,
             end_date_str=end_date_str,
-            language=language,
         )
         log_run_summary(
             crawl_report,
             posts,
             filtered_out_posts,
-            language,
             build={
                 var.value: os.environ.get(var.value, "")
                 for var in (EnvVars.BUILD_COMMIT, EnvVars.BUILD_CONFIG_SHA256)
@@ -175,10 +168,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
             models,
             functools.partial(_newsletter_builder, config),
             ROOT_DIR,
-            language=language,
-            archive_suffix=archive_suffix(
-                config, store, date_suffix, language, recipients
-            ),
+            archive_suffix=archive_suffix(config, store, date_suffix, recipients),
         )
         if alarms:
             maybe_send_clipped_newsletter_alert(
@@ -194,7 +184,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
                 config,
                 store,
                 SesMailer(default_boto_session),
-                language,
                 ROOT_DIR,
                 None if recipients is None else recipients.split(","),
             )
@@ -288,9 +277,6 @@ def cli(argv: list[str] | None = None) -> int:
         "--end-date", type=str, default=None, help="Base date for newsletter content"
     )
     parser.add_argument(
-        "--language", type=str, default=None, help="Language for the newsletter"
-    )
-    parser.add_argument(
         "--recipients",
         type=str,
         nargs="+",
@@ -304,19 +290,13 @@ def cli(argv: list[str] | None = None) -> int:
             if args.end_date and args.end_date.lower() != AppConstants.NULL_STRING
             else None
         ),
-        "LANGUAGE": (
-            args.language
-            if args.language and args.language.lower() != AppConstants.NULL_STRING
-            else None
-        ),
         "RECIPIENTS": None,
     }
     if args.recipients and args.recipients[0].lower() != AppConstants.NULL_STRING:
         event["RECIPIENTS"] = ",".join(args.recipients)
     logger.info(
-        "Processing newsletter with end_date='%s', language='%s', recipients='%s'",
+        "Processing newsletter with end_date='%s', recipients='%s'",
         event["END_DATE"] or "",
-        event["LANGUAGE"] or "",
         mask_emails(event["RECIPIENTS"] or ""),
     )
     result = handler(event, None)

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from jinja2 import Environment, FileSystemLoader, Template
 
-from app.domain.constants import Language, LocalPaths
+from app.domain.constants import ISSUE_LANGUAGE, LocalPaths
 from app.domain.newsletter import (
     GMAIL_CLIP_BYTES,
     UI_LABELS,
@@ -49,19 +49,16 @@ class NewsletterRenderer:
             LocalPaths.ARTICLE_FILE.value
         )
 
-    def render_article(self, article: Article, language: Language = Language.KO) -> str:
+    def render_article(self, article: Article) -> str:
         return collapse_html_whitespace(
             self.article_template.render(
                 article=article.model_dump(),
-                language=language.value,
-                labels=UI_LABELS.get(language, UI_LABELS[Language.EN]),
+                language=ISSUE_LANGUAGE,
+                labels=UI_LABELS,
             )
         )
 
     def render_newsletter(self, data: NewsletterData) -> str:
-        # mode="json" so the Language enum serializes to its value ("ko"/"en").
-        # A plain model_dump() hands the template the enum member, which renders
-        # as "Language.KO" into the <html lang> attribute.
         html = collapse_html_whitespace(
             self.newsletter_template.render(data=data.model_dump(mode="json"))
         )
@@ -275,7 +272,7 @@ class NewsletterBuilder:
         )
         section = Section(introduction=config.first_section_intro)
         footer = Footer(title=config.footer_title)
-        articles = self._load_articles(config.date_suffix, config.language)
+        articles = self._load_articles(config.date_suffix)
         if not articles:
             # Every article file failed to load (each failure is logged above).
             # Rendering anyway produced a header and footer around nothing and
@@ -289,12 +286,9 @@ class NewsletterBuilder:
             section=section,
             articles=articles,
             footer=footer,
-            language=config.language,
         )
 
-    def _load_articles(
-        self, date_suffix: str, language: Language = Language.KO
-    ) -> list[Article]:
+    def _load_articles(self, date_suffix: str) -> list[Article]:
         target_dir = self.inputs_dir / date_suffix
         if not target_dir.is_dir():
             logger.warning("Input directory not found: '%s'", target_dir)
@@ -308,7 +302,7 @@ class NewsletterBuilder:
                     "unknown", ""
                 )
                 data["reading_minutes"] = estimate_reading_minutes(
-                    data.get("summary", ""), language
+                    data.get("summary", "")
                 )
                 articles.append(Article.model_validate(data))
             except Exception as e:
@@ -325,7 +319,7 @@ class NewsletterBuilder:
         self, articles: list[Article], config: BuildConfiguration
     ):
         for i, article in enumerate(articles):
-            article_html = self.renderer.render_article(article, config.language)
+            article_html = self.renderer.render_article(article)
             article_path = self._save_html(article_html, "article", config, index=i + 1)
             self.article_filenames.append(article_path.name)
             logger.info("Saved individual article: '%s'", article_path)
@@ -354,7 +348,7 @@ class NewsletterBuilder:
     def _generate_filename(
         basename: str, config: BuildConfiguration, index: int | None = None
     ) -> str:
-        parts = [basename, config.stage, config.date_suffix, config.language.value]
+        parts = [basename, config.stage, config.date_suffix, ISSUE_LANGUAGE]
         if index is not None:
             parts.append(f"a{str(index).zfill(2)}")
         return "-".join(parts) + ".html"

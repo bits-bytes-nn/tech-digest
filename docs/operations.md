@@ -56,7 +56,7 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
    마쳐야 끝난 것입니다.
 
    ```bash
-   uv run python -m app.run_batch --stage prod --end-date <날짜> --language ko --recipients you@example.com
+   uv run python -m app.run_batch --stage prod --end-date <날짜> --recipients you@example.com
    ```
 
 ### 되돌리기
@@ -119,7 +119,7 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
   다를 수 있습니다.
 
   ```bash
-  uv run python -m app.run_batch --stage prod --end-date <발행일> --language ko
+  uv run python -m app.run_batch --stage prod --end-date <발행일>
   ```
 
 - **일부러 같은 호를 다시 보내야 할 때:** 특정 주소로만 보내려면 `--recipients you@example.com`을

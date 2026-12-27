@@ -12,7 +12,6 @@ import pytest
 from app import main
 from app.application import alerts, delivery, pipeline
 from app.application.delivery import DeliveryOutcome
-from app.domain.constants import Language
 from app.domain.crawl import CrawlReport, SourceHealth, SourceStatus
 
 PROJECT = "tech-digest"
@@ -385,7 +384,6 @@ class TestEmailOrchestration:
             self._Cfg(),
             _FakeStore(),
             _FakeMailer(results=[False, False]),
-            Language.KO,
             tmp_path,
             recipients=["a@example.com", "b@example.com"],
         )
@@ -415,7 +413,6 @@ class TestEmailOrchestration:
             self._Cfg(),
             _FakeStore(),
             mailer,
-            Language.KO,
             tmp_path,
             recipients=override,
         )
@@ -430,7 +427,6 @@ class TestEmailOrchestration:
             self._Cfg(),
             _FakeStore(),
             _FakeMailer(),
-            Language.KO,
             tmp_path,
             recipients=["a@example.com"],
         )
@@ -449,7 +445,6 @@ class TestEmailOrchestration:
             _FakeStore(),
             # First recipient succeeds, second fails.
             _FakeMailer(results=[True, False]),
-            Language.KO,
             tmp_path,
             recipients=["ok@example.com", "bad@example.com"],
         )
@@ -473,7 +468,6 @@ class TestEmailOrchestration:
             self._Cfg(),
             store,
             _FakeMailer(),
-            Language.KO,
             tmp_path,
             recipients=["me@example.com"],
         )
@@ -510,7 +504,6 @@ class TestEmailOrchestration:
             _Cfg(),
             _FakeStore(),
             mailer,
-            Language.KO,
             tmp_path,
             recipients=["a@example.com"],
         )
@@ -820,7 +813,6 @@ class TestDuplicateSendGuard:
             self._Cfg(),
             store,
             mailer,
-            Language.KO,
             tmp_path,
             recipients=None,
         )
@@ -937,9 +929,9 @@ class TestDuplicateSendGuard:
             _outcome, sent, _ = self._run(monkeypatch, tmp_path, ledger=ledger)
             assert sent == ["a@example.com"], ledger
 
-    def test_ledger_key_identifies_stage_date_and_language(self):
-        key = delivery._delivery_ledger_key(self._Cfg(), "2026-08-22", Language.EN)
-        assert key == "tech-digest/deliveries/delivered-prod-2026-08-22-en.json"
+    def test_ledger_key_identifies_stage_and_date(self):
+        key = delivery._delivery_ledger_key(self._Cfg(), "2026-08-22")
+        assert key == "tech-digest/deliveries/delivered-prod-2026-08-22-ko.json"
 
     def test_ledger_key_without_an_s3_prefix_has_no_leading_slash(self):
         class _NoPrefix(self._Cfg):
@@ -948,17 +940,16 @@ class TestDuplicateSendGuard:
                 s3_bucket_name = "bucket"
                 s3_prefix = None
 
-        key = delivery._delivery_ledger_key(_NoPrefix(), "2026-08-22", Language.KO)
+        key = delivery._delivery_ledger_key(_NoPrefix(), "2026-08-22")
         assert key == "deliveries/delivered-dev-2026-08-22-ko.json"
 
     def test_a_different_issue_gets_a_different_ledger(self):
         cfg = self._Cfg()
         keys = {
-            delivery._delivery_ledger_key(cfg, "2026-08-22", Language.KO),
-            delivery._delivery_ledger_key(cfg, "2026-08-22", Language.EN),
-            delivery._delivery_ledger_key(cfg, "2026-08-29", Language.KO),
+            delivery._delivery_ledger_key(cfg, "2026-08-22"),
+            delivery._delivery_ledger_key(cfg, "2026-08-29"),
         }
-        assert len(keys) == 3
+        assert len(keys) == 2
 
 
 class TestDeliveryAlertsFromTheHandler:
@@ -1072,7 +1063,6 @@ class TestDeliveryAlertsFromTheHandler:
             TestDuplicateSendGuard._Cfg(),
             _FakeStore(),
             mailer,
-            Language.KO,
             tmp_path,
         )
         assert mailer.calls == []

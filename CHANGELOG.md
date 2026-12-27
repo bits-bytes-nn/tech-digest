@@ -3,6 +3,8 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-28: the issue is Korean only. The English prompts, labels and the `--language` option are
+  gone; the Korean output is unchanged.
 - 2026-12-27: gaps readers and operators would hit.
   - Mail: wide tables scroll inside the card on a phone, long code no longer widens the message, and alt
     text is readable in dark mode with images blocked.

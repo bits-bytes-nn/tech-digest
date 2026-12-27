@@ -41,8 +41,7 @@ Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrat
 - **Managed infrastructure**. AWS Batch on EC2 Spot with an on-demand fallback,
   scheduled by EventBridge, defined as code with the AWS CDK.
 - **Email templates**. responsive HTML templates with dark-mode support,
-  per-source logos, score badges, captioned figures and fully localized chrome
-  (KO/EN), delivered through Amazon SES.
+  per-source logos, score badges and captioned figures, delivered through Amazon SES.
 - **Idempotent delivery**. a per-issue ledger in S3 records which recipients an
   issue has reached, so a retried run — a Spot reclaim, an OOM — serves only the
   readers who were not yet served instead of delivering the whole issue twice.
@@ -212,7 +211,7 @@ cp .env.template .env        # then edit .env
 uv run python -m app.main --end-date <last-saturday> --recipients you@example.com
 
 # Or submit it as a Batch job
-uv run python -m app.run_batch --stage dev --end-date <last-saturday> --language ko --recipients you@example.com
+uv run python -m app.run_batch --stage dev --end-date <last-saturday> --recipients you@example.com
 ```
 
 `--recipients` sends only to the addresses given and neither reads nor writes the

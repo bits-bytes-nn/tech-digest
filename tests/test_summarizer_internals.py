@@ -10,7 +10,7 @@ import pytest
 from langchain_core.runnables import RunnableLambda
 
 from app.application.summarize import Summarizer, SummarizerSettings
-from app.domain.constants import Language, LanguageModelId
+from app.domain.constants import LanguageModelId
 from app.domain.post import Post
 
 
@@ -60,7 +60,6 @@ def _unexpected_shortening(_inputs):
 def _summarizer(min_score=0.7, **overrides):
     s = Summarizer.__new__(Summarizer)
     s.settings = _settings(min_score=min_score, **overrides)
-    s.language = s.settings.language
     s.filtered_out_posts = []
     # Every image loads; tests about the mail-client check pass their own probe.
     s.image_probe = lambda url: 0
@@ -849,21 +848,6 @@ class TestUnusableSummariesDoNotShip:
         )
         assert s._summarize_posts([_post("a")]) == []
 
-    def test_english_floor_applies_to_english_runs(self):
-        from app.domain.constants import Language
-
-        s = _summarizer(language=Language.EN)
-        short = "<p>" + "A short English answer. " * 20 + "</p>"
-        long = "<p>" + "A genuinely long English summary sentence here. " * 70 + "</p>"
-        s.summarizer = _FakeChain(
-            [
-                {"summary": short, "tags": [], "urls": []},
-                {"summary": long, "tags": [], "urls": []},
-            ]
-        )
-        kept = s._summarize_posts([_post("short"), _post("long")])
-        assert [p.title for p in kept] == ["long"]
-
     def test_a_real_summary_ships(self):
         s = _summarizer()
         post = _post("a")
@@ -1189,10 +1173,7 @@ class TestFitLength:
         assert "<table" in out and "측정값과 메커니즘" in out
 
 
-@pytest.mark.parametrize(
-    ("language", "limit"), [(Language.KO, 6000), (Language.EN, 2000)]
-)
-def test_the_real_shortening_prompt_formats_and_parses(language, limit):
+def test_the_real_shortening_prompt_formats_and_parses():
     """The fakes above skip the prompt; a wrong input key or a stray brace in
     it would only log a warning in production, so format the real one."""
     from langchain_core.messages import AIMessage
@@ -1206,16 +1187,16 @@ def test_the_real_shortening_prompt_formats_and_parses(language, limit):
         seen["text"] = prompt.to_string()
         return AIMessage(content="<summary><p>shorter</p></summary>")
 
-    s = _summarizer(language=language)
+    s = _summarizer()
     s.shortener = (
-        SummaryLengthPrompt.for_language(language).get_prompt()
+        SummaryLengthPrompt.get_prompt()
         | RunnableLambda(model)
         | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
     )
     assert (
         s._shorten("<p>{literal braces} draft</p>", 7000)["summary"] == "<p>shorter</p>"
     )
-    assert str(limit) in seen["text"] and "7000" in seen["text"]
+    assert str(s.LENGTH_LIMIT) in seen["text"] and "7000" in seen["text"]
     assert "{literal braces} draft" in seen["text"]
 
 

@@ -19,7 +19,6 @@ import pytest
 from app import main, run_batch
 from app.application import alerts, delivery, pipeline
 from app.application.delivery import DeliveryOutcome
-from app.domain.constants import Language
 
 
 class TestRunBatchRecipients:
@@ -63,8 +62,8 @@ class TestCliExitCode:
         monkeypatch.setattr(
             main, "handler", lambda e, c: events.append(e) or {"statusCode": 200}
         )
-        main.cli(["--end-date", "null", "--language", "null", "--recipients", "null"])
-        assert events[0] == {"END_DATE": None, "LANGUAGE": None, "RECIPIENTS": None}
+        main.cli(["--end-date", "null", "--recipients", "null"])
+        assert events[0] == {"END_DATE": None, "RECIPIENTS": None}
 
 
 class TestUniqueRecipients:
@@ -93,8 +92,7 @@ class TestAlertsNeverAbortDelivery:
 
 
 class TestGreetingFailureKeepsTheIssue:
-    @pytest.mark.parametrize("language", [Language.KO, Language.EN])
-    def test_fixed_intro_in_the_issues_language(self, monkeypatch, tmp_path, language):
+    def test_the_fixed_intro_is_used(self, monkeypatch, tmp_path):
         class _FailingGreeter:
             def __init__(self, *args, **kwargs):
                 pass
@@ -114,9 +112,9 @@ class TestGreetingFailureKeepsTheIssue:
                 greeting_model_id = "unused"
 
         intro = pipeline._generate_greeting(
-            [], "2026-10-10", _Config(), lambda: None, language, tmp_path
+            [], "2026-10-10", _Config(), lambda: None, tmp_path
         )
-        assert intro == pipeline.FALLBACK_INTRO[language]
+        assert intro == pipeline.FALLBACK_INTRO
 
 
 class TestGreetingContext:
@@ -150,7 +148,7 @@ class TestGreetingContext:
             summary="<h3>📌 개요</h3><p>Lazy loading <em>starts</em> jobs early.</p><p>x</p>",
         )
         pipeline._generate_greeting(
-            [post], "2026-10-31", _Config(), lambda: None, Language.KO, tmp_path
+            [post], "2026-10-31", _Config(), lambda: None, tmp_path
         )
         assert "Image pulls drop from minutes to seconds." in seen["context"]
         assert "summary opening: Lazy loading starts jobs early." in seen["context"]
@@ -300,7 +298,7 @@ class TestRecipientsOverrideInTheContainer:
             seen["archive_suffix"] = k["archive_suffix"]
             return tmp_path / "n.html"
 
-        def send(_path, _date, _cfg, _store, _mailer, _language, _root, recipients):
+        def send(_path, _date, _cfg, _store, _mailer, _root, recipients):
             seen["recipients"] = recipients
             return DeliveryOutcome(resolved=1, attempted=1, succeeded=1)
 
@@ -323,9 +321,7 @@ class TestArchiveKeys:
             monkeypatch.setenv("AWS_BATCH_JOB_ATTEMPT", attempt)
         else:
             monkeypatch.delenv("AWS_BATCH_JOB_ATTEMPT", raising=False)
-        return delivery.archive_suffix(
-            self._Cfg(), object(), "2026-10-10", Language.KO, recipients
-        )
+        return delivery.archive_suffix(self._Cfg(), object(), "2026-10-10", recipients)
 
     def test_the_scheduled_first_attempt_writes_the_canonical_key(self, monkeypatch):
         assert self._suffix(monkeypatch, delivered=[]) == ""
@@ -445,26 +441,6 @@ class TestModelFailureAlert:
             [(self._post("low"), "Off topic.")],
         )
         assert publisher.published == []
-
-
-class TestChromeLanguage:
-    @pytest.mark.parametrize(
-        ("value", "language", "expected"),
-        [
-            ("Thanks", Language.KO, "Thanks"),
-            (
-                {Language.KO: "감사합니다", Language.EN: "Thanks"},
-                Language.KO,
-                "감사합니다",
-            ),
-            ({Language.EN: "Thanks"}, Language.KO, None),
-            (None, Language.EN, None),
-        ],
-    )
-    def test_a_footer_may_be_set_once_or_per_language(self, value, language, expected):
-        from app.application.pipeline import _for_language
-
-        assert _for_language(value, language) == expected
 
 
 class TestHandlerWiring:

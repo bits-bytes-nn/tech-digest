@@ -482,7 +482,6 @@ class TestTruncatedFeeds:
         import json
 
         from app.application import pipeline
-        from app.domain.constants import Language
 
         report = CrawlReport(
             sources=[
@@ -496,7 +495,7 @@ class TestTruncatedFeeds:
             ]
         )
         with caplog.at_level("INFO"):
-            pipeline.log_run_summary(report, [], [], Language.EN)
+            pipeline.log_run_summary(report, [], [])
         line = next(
             r.getMessage() for r in caplog.records if "RUN_SUMMARY" in r.getMessage()
         )

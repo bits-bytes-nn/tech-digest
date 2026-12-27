@@ -23,11 +23,11 @@ from app.application.prompts.prompts import (
     SummaryLengthPrompt,
     SummaryReviewPrompt,
 )
-from app.domain.constants import Language, LanguageModelId
+from app.domain.constants import LanguageModelId
 from app.domain.content import content_html, visible_text
 from app.domain.eval_metrics import is_anchor
 from app.domain.post import Post, product_key
-from app.domain.quality_metrics import EN_LENGTH_BAND, KO_LENGTH_BAND, is_korean
+from app.domain.quality_metrics import KO_LENGTH_BAND, is_korean
 from app.domain.summary import (
     FILTER_FAILED,
     FILTER_UNPARSEABLE,
@@ -106,13 +106,12 @@ class SummarizerSettings(SummarizationOptions):
 
     The composition root builds it from config
     (``model_validate(cfg.summarization.model_dump() | {...})``), adding the
-    values only the run knows: the issue's language and the content gate.
+    one value from another config section: the content gate.
     """
 
     # The output-repair model. Not a config key; scripts/put_inference_profiles.py
     # reads this default so the profile it provisions matches the model used.
     fixing_model_id: LanguageModelId = LanguageModelId.CLAUDE_V5_5_HAIKU
-    language: Language = Language.KO
     min_content_length: int = Field(default=600, ge=0)
 
 
@@ -126,7 +125,6 @@ class Summarizer:
         self.settings = settings
         # Cached per run: a shortened rewrite probes the same images again.
         self.image_probe = functools.cache(image_probe)
-        self.language = settings.language
         self.filtered_out_posts: list[tuple[Post, str]] = []
         self.batch_processor = BatchProcessor(
             max_concurrency=settings.max_concurrency,
@@ -272,7 +270,7 @@ class Summarizer:
         )
         # Cache the static analysis instructions as a system prefix — but only
         # when a later call can actually READ what an earlier one wrote.
-        prompt = SummarizationPrompt.for_language(self.language).get_prompt(
+        prompt = SummarizationPrompt.get_prompt(
             enable_prompt_cache=model_info.supports_prompt_caching
             and self._cache_can_hit(),
             use_converse=self.llm_factory.is_converse(summarization_llm),
@@ -290,7 +288,7 @@ class Summarizer:
             max_tokens=max_tokens,
         )
         self.shortener = (
-            SummaryLengthPrompt.for_language(self.language).get_prompt()
+            SummaryLengthPrompt.get_prompt()
             | shortening_llm
             | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
         )
@@ -298,7 +296,7 @@ class Summarizer:
         # so it runs the same way: same model, no thinking, its own stage.
         if self.settings.review_summaries:
             self.reviewer = (
-                SummaryReviewPrompt.for_language(self.language).get_prompt()
+                SummaryReviewPrompt.get_prompt()
                 | self.llm_factory.get_model(
                     model_id=model_id,
                     temperature=0.0,
@@ -673,24 +671,17 @@ class Summarizer:
         )
         return reviewed, checked
 
-    # The budget's upper end (KO characters, EN words), and how far past it a
-    # summary may run before it is sent back once to be shortened.
-    LENGTH_LIMIT: ClassVar[dict[Language, int]] = {
-        Language.KO: KO_LENGTH_BAND[1],
-        Language.EN: EN_LENGTH_BAND[1],
-    }
+    # The budget's upper end in visible characters, and how far past it a summary
+    # may run before it is sent back to be shortened.
+    LENGTH_LIMIT: ClassVar[int] = KO_LENGTH_BAND[1]
     LENGTH_TOLERANCE: ClassVar[float] = 1.1
 
     def _length(self, summary_html: str) -> int:
-        text = visible_text(summary_html)
-        return len(text) if self.language is Language.KO else len(text.split())
+        return len(visible_text(summary_html))
 
     # The length a shortening aims for: the middle of the band, so a rewrite
     # that undershoots its target still lands under the limit.
-    LENGTH_TARGET: ClassVar[dict[Language, int]] = {
-        Language.KO: sum(KO_LENGTH_BAND) // 2,
-        Language.EN: sum(EN_LENGTH_BAND) // 2,
-    }
+    LENGTH_TARGET: ClassVar[int] = sum(KO_LENGTH_BAND) // 2
     # Two rounds at most: without thinking, one rewrite cut a quarter of the
     # excess at best (2026-12-12: 7,565 -> 7,329), and each round is one call.
     MAX_SHORTENING_ROUNDS: ClassVar[int] = 2
@@ -698,12 +689,12 @@ class Summarizer:
     # No transport retries: shortening is cosmetic, and retrying it could push
     # the run past the Batch attempt timeout, which loses the whole issue.
     def _shorten(self, summary_html: str, measured: int) -> dict[str, Any]:
-        target = self.LENGTH_TARGET[self.language]
+        target = self.LENGTH_TARGET
         return self.shortener.invoke(
             {
                 "summary": summary_html,
                 "measured": measured,
-                "limit": self.LENGTH_LIMIT[self.language],
+                "limit": self.LENGTH_LIMIT,
                 "target": target,
                 "cut": measured - target,
             }
@@ -716,7 +707,7 @@ class Summarizer:
         runs only while it is still over; any failure keeps the best version so
         far, since a long summary is a flaw and a lost one is not.
         """
-        limit = self.LENGTH_LIMIT[self.language]
+        limit = self.LENGTH_LIMIT
         best, best_html = self._length(finalized), finalized
         draft = output.summary
         for _ in range(self.MAX_SHORTENING_ROUNDS):
@@ -777,12 +768,10 @@ class Summarizer:
     # decodes it once, and a second decode turned "List&lt;String&gt;" into
     # "List" on the card.
     SUMMARY_TEXT_TAGS: ClassVar[list[str]] = ["tags"]
-    # A real summary is thousands of characters (KO band 4,000-6,000, EN
-    # 1,300-2,000 words). A refusal, a "too short to summarize" reply or a
+    # A real summary is thousands of characters. A refusal, a "too short to summarize" reply or a
     # repair that wrapped either of them in tags is a sentence or two. The floor
     # sits far below the band so a terse but genuine summary still ships.
     MIN_SUMMARY_SHARE: ClassVar[float] = 0.3
-    EN_MIN_WORDS: ClassVar[int] = 400
 
     def _unusable_summary(self, summary_html: str) -> str | None:
         """Why this summary must not ship, or None if it may.
@@ -792,15 +781,10 @@ class Summarizer:
         was published as an article card.
         """
         text = visible_text(summary_html)
-        if self.language is Language.KO:
-            minimum = int(KO_LENGTH_BAND[0] * self.MIN_SUMMARY_SHARE)
-            if len(text) < minimum:
-                return f"{len(text)} visible chars, below {minimum}"
-            if not is_korean(text):
-                return "not written in Korean"
-        elif len(text.split()) < self.EN_MIN_WORDS:
-            return f"{len(text.split())} words, below {self.EN_MIN_WORDS}"
-        return None
+        minimum = int(KO_LENGTH_BAND[0] * self.MIN_SUMMARY_SHARE)
+        if len(text) < minimum:
+            return f"{len(text)} visible chars, below {minimum}"
+        return None if is_korean(text) else "not written in Korean"
 
     def _finalize_summary(self, post: Post, summary_html: str) -> str:
         cleaned, dropped = strip_unsourced_images(

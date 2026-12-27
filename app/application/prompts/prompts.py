@@ -9,7 +9,7 @@ from langchain_core.prompts import (
     SystemMessagePromptTemplate,
 )
 
-from app.domain.constants import FilteringCriteria, Language
+from app.domain.constants import FilteringCriteria
 
 
 @dataclass(frozen=True)
@@ -352,41 +352,13 @@ class GreetingPrompt(BasePrompt):
     output_variables: list[str] = ["greeting"]
     # Visible-length window enforced by Greeter after generation. Kept here so
     # the number the prompt states and the number the code checks cannot drift.
-    KO_LENGTH_RANGE: ClassVar[tuple[int, int]] = (100, 150)
-    EN_WORD_RANGE: ClassVar[tuple[int, int]] = (50, 75)
+    LENGTH_RANGE: ClassVar[tuple[int, int]] = (100, 150)
     system_prompt_template: str = """You are Peccy, a seasoned tech expert with deep knowledge of systems architecture,
 technology history, and software craftsmanship. You communicate with a direct, confident style while sharing valuable
 technical insights and connecting historical context to modern developments. Your expertise makes you a trusted voice
 in the tech community."""
-    human_prompt_template: str = ""
 
-    _human_prompt_template: ClassVar[dict[Language, str]] = {
-        Language.EN: """Write a weekly newsletter introduction in English using the context below.
-
-**CONTEXT:**
-<context>{context}</context>
-
-**LENGTH:** 50-75 words in total, including the opener. It sits above the first article, so
-going long pushes that article below the fold.
-
-**REQUIREMENTS:**
-1. Start with "Hey friends! I'm Peccy 😎"
-2. Include ONE specific observation that connects DIRECTLY to a theme actually covered in this
-   week's articles (see the context). BANNED, because it is what a model reaches for by default:
-   the "back then X, now Y" / "we used to X, now we Y" contrast template in any wording. Also
-   banned: facts unrelated to this week's topics, and vague claims ("AI is moving fast")
-3. Do not group the articles under a shared theme; a theme stretched over unrelated posts reads
-   false. Introduce two or three of them in a phrase each, by a detail from its "summary opening"
-4. Each card already opens with its one-line summary; do not restate or paraphrase it, and do not
-   reuse a figure from it
-5. Casual, confident, technically fluent. No markdown, plain text only
-6. No praise or vague adjectives ("groundbreaking", "powerful", "amazing", "various"); say the
-   specific thing instead
-7. The last sentence carries content too: do not end by inviting the reader to read on ("let's dive
-   in", "take a look")
-
-**OUTPUT:** Newsletter introduction only.""",
-        Language.KO: """Write a weekly newsletter introduction in Korean using the context below.
+    human_prompt_template: str = """Write a weekly newsletter introduction in Korean using the context below.
 
 **CONTEXT:**
 <context>{context}</context>
@@ -411,20 +383,7 @@ going long pushes that article below the fold.
    끝내지 마세요
 8. 평문만 출력 — 마크다운 금지
 
-**OUTPUT:** Newsletter introduction in Korean only.""",
-    }
-
-    @classmethod
-    def for_language(cls, language: Language = Language.KO) -> type["GreetingPrompt"]:
-        prompt_class = type(
-            f"{language.name.capitalize()}GreetingPrompt",
-            (cls,),
-            {
-                "system_prompt_template": cls.system_prompt_template,
-                "human_prompt_template": cls._human_prompt_template[language],
-            },
-        )
-        return prompt_class
+**OUTPUT:** Newsletter introduction in Korean only."""
 
 
 class GreetingRevisionPrompt(BasePrompt):
@@ -445,22 +404,8 @@ class GreetingRevisionPrompt(BasePrompt):
     ]
     output_variables: list[str] = ["greeting"]
     system_prompt_template: str = GreetingPrompt.system_prompt_template
-    human_prompt_template: str = ""
 
-    _human_prompt_template: ClassVar[dict[Language, str]] = {
-        Language.EN: """Your draft newsletter introduction is {measured} words. It must be
-{target_min}-{target_max} words, so rewrite it to **about {target} words**.
-
-**DRAFT:**
-<draft>{draft}</draft>
-
-Count the words rather than estimating. If it is too long, start by dropping a whole sentence
-(three sentences including the opener are enough). Keep the opener "Hey friends! I'm Peccy 😎"
-and the specific observation, and keep the casual confident tone.
-Do NOT introduce a "back then X, now Y" contrast. Plain text only.
-
-**OUTPUT:** The revised introduction only.""",
-        Language.KO: """작성한 뉴스레터 인트로가 {measured}자입니다. {target_min}~{target_max}자여야 하니
+    human_prompt_template: str = """작성한 뉴스레터 인트로가 {measured}자입니다. {target_min}~{target_max}자여야 하니
 **{target}자 안팎**으로 다시 쓰세요.
 
 **DRAFT:**
@@ -471,21 +416,7 @@ Do NOT introduce a "back then X, now Y" contrast. Plain text only.
 반말·자신감 있는 어조도 그대로 두세요. "예전엔 X였는데 이제
 Y야" 같은 과거-현재 대조는 넣지 마세요. 평문만 출력하세요.
 
-**OUTPUT:** 수정된 인트로만 출력.""",
-    }
-
-    @classmethod
-    def for_language(
-        cls, language: Language = Language.KO
-    ) -> type["GreetingRevisionPrompt"]:
-        return type(
-            f"{language.name.capitalize()}GreetingRevisionPrompt",
-            (cls,),
-            {
-                "system_prompt_template": cls.system_prompt_template,
-                "human_prompt_template": cls._human_prompt_template[language],
-            },
-        )
+**OUTPUT:** 수정된 인트로만 출력."""
 
 
 class TitleCasePrompt(BasePrompt):
@@ -560,34 +491,7 @@ the same or nearly the same score, and only {slots} of them fit in this week's i
 # checks its own draft against them, and a separate review pass checks the
 # finished draft again (SummaryReviewPrompt): the self-check alone left one in
 # 7 of 8 issues (2026-10-24..12-12).
-_FINAL_CHECK: dict[Language, str] = {
-    Language.EN: """1. Go through every number in 📊. If it also appears in 📌, 🔄 or 🛠️, keep it in 📊 and replace the
-   earlier mention with words ("cuts latency"). A value that is in a 📊 table is not repeated in
-   the prose around it either. Then delete any 📊 sentence about business value, a count or ratio
-   you computed, or a forecast the article does not make.
-2. Find sentences whose verb is "provides", "offers" or "supports" and say what the feature actually does.
-3. Find praise adjectives, "not just X, it's Y" and meta-narration (principle 5) and rewrite them. Read the
-   last sentence of 📌: if it says who should read this or that it is worth noting, end on the finding instead.
-4. Count the words in one_liner. If it is outside 15-28 words, fix it.
-5. Check that every image src is copied character for character from the article, query string included.
-6. Delete every sentence whose point is that something is missing (not described, not reported, no figure
-   given, "these are the only figures reported"), every sentence about how you built the summary ("I left
-   out"), every reason or intention the article does not state ("likely because", "this suggests"), and
-   every causal link it does not make ("based on this"), and every sentence that sends the reader
-   elsewhere for details ("(figures in 📊)", "benchmarks are in the announcement").
-7. Read each 🔮 sentence: keep it only if it states a plan, upcoming capability or direction the article
-   itself names. Advice to the reader ("measure it on your own workload") and restated features are not
-   future directions; if nothing is left, delete the section.
-8. Find industry surveys and customer or partner testimonials. They are not findings about the
-   technology: a figure they measured stays as one phrase naming whose figure it is, with no sentence
-   about how it was or was not measured; anything else is deleted.
-9. If 📊 holds no measurement of the technology itself (a benchmark, latency, throughput or cost
-   comparison), move its pricing, quotas or regions to 🔄 or 🛠️ and delete 📊.
-10. Where the article reports that a gain costs something (cheaper or faster, but less accurate), the
-   gain and its cost appear together; never state the gain alone.
-
-""",
-    Language.KO: """1. 📊 섹션의 숫자를 하나씩 보세요. 📌·🔄·🛠️에도 같은 숫자가 있으면 📊에 남기고 앞쪽은 "지연을
+_FINAL_CHECK: str = """1. 📊 섹션의 숫자를 하나씩 보세요. 📌·🔄·🛠️에도 같은 숫자가 있으면 📊에 남기고 앞쪽은 "지연을
    줄입니다"처럼 말로 바꾸세요. 📊 표에 넣은 값은 표 앞뒤 문장에서도 다시 쓰지 마세요. 그다음 원문에 없는
    비즈니스 함의, 직접 세거나 계산한 수·비율, 전망을 담은 📊 문장을 지우세요.
 2. "제공합니다", "지원합니다"로 끝나는 문장을 찾아 그 기능이 실제로 무엇을 하는지로 바꾸세요.
@@ -613,8 +517,7 @@ _FINAL_CHECK: dict[Language, str] = {
 10. 원문이 이득의 대가(더 싸거나 빠르지만 정확도가 낮음)를 보고하면 이득과 대가를 같은 자리에 쓰세요.
    이득만 따로 쓰지 마세요.
 
-""",
-}
+"""
 
 
 # The review pass sees the summary body only: one_liner is not in it, and
@@ -623,9 +526,9 @@ _FINAL_CHECK: dict[Language, str] = {
 _WRITER_ONLY_ITEMS: tuple[int, ...] = (4, 5)
 
 
-def _review_check(language: Language) -> str:
+def _review_check() -> str:
     """``_FINAL_CHECK`` without the writer-only items, renumbered."""
-    items = re.split(r"(?m)^(?=\d+\. )", _FINAL_CHECK[language])
+    items = re.split(r"(?m)^(?=\d+\. )", _FINAL_CHECK)
     kept = [
         item.split(". ", 1)[1]
         for item in items
@@ -637,7 +540,6 @@ def _review_check(language: Language) -> str:
 class SummarizationPrompt(BasePrompt):
     input_variables: list[str] = ["post"]
     output_variables: list[str] = ["summary", "one_liner", "tags", "urls"]
-    human_prompt_template: str = ""
     system_prompt_template: str = """You are an expert technical writer and content analyst specializing in software
 engineering, machine learning, and system architecture. Your goal is to create clear, engaging, and accurate
 explanations that make complex technical concepts accessible without sacrificing depth or precision."""
@@ -645,177 +547,8 @@ explanations that make complex technical concepts accessible without sacrificing
     # cached system prefix while the post itself stays in the human message.
     cache_split_marker: ClassVar[str | None] = "**CORE PRINCIPLES:**"
 
-    _human_prompt_template: ClassVar[dict[Language, str]] = {
-        Language.EN: """Analyze and explain the following blog post in a comprehensive yet accessible manner:
-
-**CONTENT TO ANALYZE:**
-<post>{post}</post>
-
-**CORE PRINCIPLES:**
-
-1. **Factual Accuracy First**
-   - Base your analysis ONLY on information explicitly stated in the source material
-   - Never speculate, assume, or infer information not present in the original content, and add no
-     examples or scenarios the article does not give
-
-2. **Conversational Yet Precise**
-   - Write as if explaining to a knowledgeable peer, but maintain technical accuracy
-   - Help readers understand the "why" behind technical decisions, not just the "what"
-   - Depth follows difficulty, not a fixed quota. What a working developer already knows (an API call,
-     a config flag, a console click-path) gets one plain sentence. A mechanism that is complex, novel or
-     high-context (a training objective, a scheduling algorithm, a term the article coins or takes from
-     a paper) is explained so that a developer reading it cold understands it without looking anything
-     up: what problem it solves, the term defined at first use, then how it works step by step.
-     Explaining a mechanism in depth is not a reason to quote its results early: the figures still
-     appear once, in 📊
-   - Defining a standard, widely established concept (what a KV cache or LoRA is) from general knowledge
-     is allowed and is not speculation. Everything about THIS article's system, numbers and plans still
-     comes only from the article
-   - Make the technology the subject of the sentence ("Haiku 5.5 routes...", not "The article explains
-     that Haiku 5.5 routes..."). Name the article or vendor only to attribute a figure or claim that is
-     theirs ("Anthropic reports...")
-
-3. **Length Budget**
-   - Total <summary> body: **1,300-2,000 words of visible text**, excluding HTML tags
-   - Rough per-section shape — 🛠️ should be the LONGEST section by a clear margin:
-     📌 4-6 sentences / 🔄 2-3 paragraphs / 🛠️ **4-6 paragraphs** /
-     📊 1-2 paragraphs (a table may carry the metrics) / 🔮 3-4 sentences
-   - The reader is a practitioner who came for the technical substance. Depth in
-     🛠️ is the POINT of this newsletter — never sacrifice a mechanism, a
-     parameter, a measured number or a design tradeoff to hit a word count
-   - When you must cut, cut RESTATEMENT: anything already said in another section,
-     scene-setting, and generic framing. Never cut technical specifics
-   - Do not scale length UP with the source. A 20,000-word paper gets the same
-     budget as a 3,000-word post; a longer source means being more selective about
-     WHICH details, not writing more. A short source may yield a shorter summary:
-     never pad with guesses, restatement or commentary to reach the budget
-
-4. **Section Distinctiveness**
-   - Each section must carry NEW information. Never restate figures, sentences, or conclusions
-     already given in an earlier section
-   - The 📊 Results section is where the article's headline results are stated, ONCE. 📌 and 🛠️
-     name the mechanism and describe its effect in words; the figure ("5x faster", "30% cost
-     reduction") appears in 📊 only. A supporting figure needed to explain a trade-off stays in 🛠️
-     and is not repeated in 📊. Do not point to another section ("see the results below", "(figures
-     in 📊)"); just describe the effect. Do not add business implications, ratios you computed, or
-     forecasts the article does not state
-   - The 🔮 Future section is NOT a place to re-state limitations already listed in 🛠️. Cover the
-     roadmap, expansion directions, and opportunities the article explicitly mentions. If there is
-     nothing new and forward-looking to add, OMIT this section
-
-5. **No Filler Register**
-   - These are shapes a model reaches for by default, and a reader recognises them as such.
-     Do not use them:
-     - Praise adjectives as assessment — "groundbreaking", "revolutionary", "powerful",
-       "impressive", "remarkable", "cutting-edge", "seamless", "robust". In this newsletter
-       the MEASUREMENTS do the assessing: not "impressive throughput" but "3,200 Gbps"
-     - "various" / "a variety of" without saying which or how many
-     - The "not just X, it's Y" contrast, and "it's worth noting that"
-     - Meta-narration: "let's dive in", "let's take a look", "in conclusion", "to summarize".
-       Each section IS the content, not an announcement of it
-     - "delve into", "landscape", "realm", "underscores", "a testament to", "game-changer"
-   - Prefer the concrete verb to the abstract one: not "leverages caching" but "keeps decoded
-     KV blocks in the cache so the prefix is not recomputed"
-
-**SPECIFICITY RULES (this newsletter's core value):**
-- Carry over EVERY measured number the article reports, WITH its unit ("22-66% lower", "8,000 tokens",
-  "3,200 Gbps", "16 GPUs across 2 nodes"). Never replace a number with an adjective like "significantly
-  faster" — once the figures are gone the summary is useless to a practitioner
-- If the article contains code, configuration, CLI or a schema, include the one or two most
-  load-bearing snippets in `<pre><code>` — the calls specific to what the article introduces (never
-  invent one that is not in the source). Setup any reader already knows (installs, IAM policies,
-  network or endpoint configuration) gets one sentence, not a code block: it counts against the
-  length budget and crowds out the explanation
-- When three or more numbers are being compared, put them in a TABLE rather than in prose, and do not
-  repeat the table's values in the surrounding text. A table compares the same measures across
-  conditions; a list of unrelated facts (a price, a quota, a region) is prose or a <ul>
-- Carry approximations and dates over exactly: "just under a week" is not "about a week", and a
-  relative date ("next year", "earlier this year") becomes the absolute one the post's date implies
-- When you shorten a code snippet, mark each omitted span with `...` rather than silently splicing lines
-- Name parameters, flags and thresholds exactly as the article does (`routingThreshold`, `PD_BUFFER_SIZE`)
-
-**SECTION SKIP RULE:**
-- If the source material does not contain sufficient information for a section, OMIT that section entirely
-- Never write about what the article does NOT say, in any section: not as a section's filler ("no information
-  is available") and not as a sentence inside one ("the article does not describe its architecture", "no
-  timeline was given", "pricing was not disclosed"), nor as a pointer elsewhere ("the architecture is in
-  the paper; this post does not repeat it") or a table cell ("not reported"). A sentence about an omission
-  tells the reader nothing about the technology. Leave the missing detail out without comment; if the
-  article cites a paper for it, list the paper in <urls>. A limitation the article itself states ("the eval
-  set is internal") is content and stays
-- Only include sections where you can provide meaningful, substantive content based on the source material
-
-**REQUIRED STRUCTURE:**
-
-Provide your analysis within <summary> tags using the following sections. Include only those sections for which the
-source material provides sufficient substantive content:
-
-<h3>📌 Why This Matters</h3>
-Explain the significance and relevance of this content. Focus on the problem being addressed, why the approach is
-noteworthy. Be concise while covering essential
-points. Open and close with the specific reason THIS article matters (the problem it solves, what is new). Do NOT end
-with a formulaic audience call-out like "a noteworthy read for developers and architects" — when every article ends the
-same way, it reads as boilerplate.
-
-<h3>🔄 Core Architecture and Workflow</h3>
-Describe the system design and workflow clearly. Cover main components, their interactions, and key design choices.
-Include relevant images, each WRAPPED IN A FIGURE WITH A CAPTION so it is never dropped into the card without
-context: <figure><img src="full_url" alt="descriptive text"><figcaption>One short sentence saying what the reader
-should take from this image</figcaption></figure> (complete URLs only: https://example.com/image.jpg; the caption must
-add information, not repeat the alt text). Avoid redundancy
-with the technical deep dive section.
-
-<h3>🛠️ Technical Deep Dive</h3>
-Provide a comprehensive technical walkthrough covering: core technical concepts, key terminology, the one or two critical code sections 
-(per the specificity rules) with explanations, technical decisions, tools and frameworks used, optimization strategies, performance characteristics, 
-scalability considerations, edge cases, and known limitations. Use <pre><code> for code blocks. Write 
-as a cohesive narrative. Be detailed but avoid repeating information already covered in other 
-sections.
-
-<h3>📊 Results and Impact</h3>
-Present what the article measured about the technology: benchmarks, latency, throughput, cost comparisons. Write it as
-prose, a table, or both, open with a figure, and state only results the article reports. Pricing, quotas and regions are
-not results and belong in 🔄 or 🛠️; if the article measured nothing, omit this section.
-
-<h3>🔮 Future Directions</h3>
-Discuss future directions and integration possibilities explicitly mentioned in the article. Be concise and
-avoid speculation.
-
-**FORMATTING REQUIREMENTS:**
-- Use HTML tags exclusively (no markdown)
-- Apply <strong> for critical technical concepts
-- Use <em> for technical terms requiring emphasis
-- Format comparisons and data in HTML tables when appropriate
-- Use only the five sections above, with their headings exactly as given; never add a section of your own
-  (pricing and availability go in 🔄 or 🛠️)
-- No sub-headings (h4-h6) inside a section; a bold run-in label at the start of a paragraph is fine
-- Inline code goes in <code>, never Markdown backticks; write math as plain text or Unicode (QKᵀ), never LaTeX
-- Ensure all code uses <pre><code> blocks
-- Lists go in <ul><li> or <ol><li>; never start a line with "-" or "•"
-- Make technical explanations accessible but accurate
-- Use one name per concept throughout; do not alternate between synonyms for the same component
-- No meta-commentary about following these instructions
-
-**FINAL CHECK (re-read your draft and fix it before answering):**
-Knowing a rule is not the same as having followed it. These are the slips that most often survive
-into a published issue, so look for each one in your draft and fix it before you output:
-"""
-        + _FINAL_CHECK[Language.EN]
-        + """**OUTPUT FORMAT:**
-<summary>[Your comprehensive technical explanation following the structure above]</summary>
-<one_liner>[ONE plain-text sentence a reader scanning the digest can use to decide whether to read this
-card. 15-28 words — count them before answering; it must not wrap past two lines in the card.
-State the most concrete, specific thing the article establishes — the mechanism plus its measured effect
-where available (e.g. "Splitting prefill and decode onto separate GPU pools over RDMA cuts per-token latency 22-66%
-at high concurrency"). NO adjectives of praise, NO "this article explains/explores/discusses", NO restating the
-title. Write a complete sentence ending in a period, not a headline fragment. Plain text only, no HTML,
-no markdown]</one_liner>
-<tags>[5-7 specific technical topics in Title Case, comma-separated - focus on distinctive technologies, methodologies,
-or architectural patterns explicitly mentioned in the article - avoid generic terms like "Machine Learning" or "AI"
-unless they represent novel approaches discussed]</tags>
-<urls>[Essential technical references as HTML links: <a href="url1">Descriptive Title 1</a>, <a href="url2">Descriptive
-Title 2</a> - include only URLs explicitly mentioned or directly referenced in the article]</urls>""",
-        Language.KO: """Analyze and explain the following blog post in a comprehensive yet accessible manner, writing in
+    human_prompt_template: str = (
+        """Analyze and explain the following blog post in a comprehensive yet accessible manner, writing in
 Korean:
 
 **CONTENT TO ANALYZE:**
@@ -991,7 +724,7 @@ avoid speculation.
 규칙을 아는 것과 지킨 것은 다릅니다. 아래 항목은 지난 호들에서 실제로 가장 자주 남은
 실수이므로, 초안을 쓴 뒤 하나씩 찾아서 고치고 나서 출력하세요.
 """
-        + _FINAL_CHECK[Language.KO]
+        + _FINAL_CHECK
         + """**OUTPUT FORMAT:**
 <summary>[Your comprehensive technical explanation in Korean following the structure above]</summary>
 <one_liner>[한국어 **한 문장**, 공백 포함 **40~100자** — 카드에서 두 줄을 넘지 않는 길이입니다.
@@ -1004,22 +737,8 @@ or architectural patterns explicitly mentioned in the article - avoid generic te
 unless they represent novel approaches discussed - write all titles in English]</tags>
 <urls>[Essential technical references as HTML links: <a href="url1">Descriptive Title 1</a>, <a href="url2">Descriptive
 Title 2</a> - include only URLs explicitly mentioned or directly referenced in the article - write all titles in
-English]</urls>""",
-    }
-
-    @classmethod
-    def for_language(
-        cls, language: Language = Language.KO
-    ) -> type["SummarizationPrompt"]:
-        prompt_class = type(
-            f"{language.name.capitalize()}SummarizationPrompt",
-            (cls,),
-            {
-                "system_prompt_template": cls.system_prompt_template,
-                "human_prompt_template": cls._human_prompt_template[language],
-            },
-        )
-        return prompt_class
+English]</urls>"""
+    )
 
 
 class SummaryReviewPrompt(BasePrompt):
@@ -1035,26 +754,9 @@ class SummaryReviewPrompt(BasePrompt):
     output_variables: list[str] = ["summary"]
     system_prompt_template: str = """You are the copy editor of a technical newsletter. You correct a
 finished article summary against a checklist and change nothing the checklist does not cover."""
-    human_prompt_template: str = ""
 
-    _human_prompt_template: ClassVar[dict[Language, str]] = {
-        Language.EN: """Below are a source article and the summary written from it. Check the
-summary against each item of the checklist and fix only what an item catches.
-
-<post>{post}</post>
-
-<draft>{summary}</draft>
-
-**CHECKLIST:**
-"""
-        + _review_check(Language.EN)
-        + """
-Keep every other sentence, every measured number, code block, table and image, the sections and
-their order, the HTML markup and the writing style exactly as they are. Add nothing the article does
-not state. If nothing needs fixing, return the draft unchanged.
-
-**OUTPUT:** <summary>[the checked summary]</summary> only.""",
-        Language.KO: """아래는 원문과 그 원문으로 쓴 요약입니다. 점검 항목을 하나씩 요약에 적용하고, 항목에
+    human_prompt_template: str = (
+        """아래는 원문과 그 원문으로 쓴 요약입니다. 점검 항목을 하나씩 요약에 적용하고, 항목에
 걸리는 곳만 고치세요.
 
 <post>{post}</post>
@@ -1063,26 +765,13 @@ not state. If nothing needs fixing, return the draft unchanged.
 
 **점검 항목:**
 """
-        + _review_check(Language.KO)
+        + _review_check()
         + """
 그 밖의 문장, 측정값, 코드 블록, 표, 이미지, 섹션 구성과 순서, HTML 마크업, 문체(합니다체)는 그대로
 두세요. 원문에 없는 내용은 더하지 마세요. 고칠 곳이 없으면 초안을 그대로 출력하세요.
 
-**OUTPUT:** <summary>[점검한 요약]</summary>만 출력.""",
-    }
-
-    @classmethod
-    def for_language(
-        cls, language: Language = Language.KO
-    ) -> type["SummaryReviewPrompt"]:
-        return type(
-            f"{language.name.capitalize()}SummaryReviewPrompt",
-            (cls,),
-            {
-                "system_prompt_template": cls.system_prompt_template,
-                "human_prompt_template": cls._human_prompt_template[language],
-            },
-        )
+**OUTPUT:** <summary>[점검한 요약]</summary>만 출력."""
+    )
 
 
 class SummaryLengthPrompt(BasePrompt):
@@ -1097,22 +786,8 @@ class SummaryLengthPrompt(BasePrompt):
     input_variables: list[str] = ["summary", "measured", "limit", "target", "cut"]
     output_variables: list[str] = ["summary"]
     system_prompt_template: str = SummarizationPrompt.system_prompt_template
-    human_prompt_template: str = ""
 
-    _human_prompt_template: ClassVar[dict[Language, str]] = {
-        Language.EN: """Your summary below is {measured} words of visible text, over the {limit}-word
-limit. Shorten it to about {target} words: cut about {cut} words.
-
-<draft>{summary}</draft>
-
-Cut sentences that restate something already said, background the reader does not need, and
-the least important details first; a code block that shows only setup (installs, IAM policies,
-network configuration) goes before any explanation does. Keep every measured number, parameter
-name, the code that shows the feature itself, every table, the sections and their order, and the
-HTML markup and writing style the draft already follows. Add nothing new.
-
-**OUTPUT:** <summary>[the shortened summary]</summary> only.""",
-        Language.KO: """아래 요약은 가시 텍스트 기준 {measured}자로 상한 {limit}자를 넘습니다. 약 {target}자가
+    human_prompt_template: str = """아래 요약은 가시 텍스트 기준 {measured}자로 상한 {limit}자를 넘습니다. 약 {target}자가
 되도록 {cut}자 정도를 지우세요.
 
 <draft>{summary}</draft>
@@ -1122,18 +797,4 @@ IAM 정책, 네트워크 설정처럼 준비 단계만 보여 주는 코드 블�
 파라미터 이름, 기능 자체를 보여 주는 코드, 표는 지우지 말고 섹션 구성과 순서, HTML 마크업과 초안의
 문체(합니다체, 번역투·상투구 없이)도 그대로 두세요. 새 내용은 더하지 마세요.
 
-**OUTPUT:** <summary>[줄인 요약]</summary>만 출력.""",
-    }
-
-    @classmethod
-    def for_language(
-        cls, language: Language = Language.KO
-    ) -> type["SummaryLengthPrompt"]:
-        return type(
-            f"{language.name.capitalize()}SummaryLengthPrompt",
-            (cls,),
-            {
-                "system_prompt_template": cls.system_prompt_template,
-                "human_prompt_template": cls._human_prompt_template[language],
-            },
-        )
+**OUTPUT:** <summary>[줄인 요약]</summary>만 출력."""
