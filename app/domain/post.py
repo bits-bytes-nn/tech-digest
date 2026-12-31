@@ -237,6 +237,13 @@ def parse_published_date(date_str: str) -> datetime:
     return try_parse_published_date(date_str) or datetime.now(UTC)
 
 
+def issue_date(end_date_str: str | None) -> datetime:
+    """Midnight UTC of the issue's date: the one given, or today."""
+    if end_date_str:
+        return datetime.strptime(end_date_str, "%Y-%m-%d").replace(tzinfo=UTC)
+    return datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def get_date_range(
     end_date_str: str | None, days_back: int
 ) -> tuple[datetime, datetime]:
@@ -250,13 +257,8 @@ def get_date_range(
     Ending the window at the run hour or at 23:59 instead would leave posts
     published on a run day after the job ran in no issue at all.
     """
-    if end_date_str:
-        day = datetime.strptime(end_date_str, "%Y-%m-%d").replace(tzinfo=UTC)
-    else:
-        day = datetime.now(UTC)
-    end_date = day.replace(hour=0, minute=0, second=0, microsecond=0)
-    start_date = end_date - timedelta(days=days_back)
-    return start_date, end_date
+    end_date = issue_date(end_date_str)
+    return end_date - timedelta(days=days_back), end_date
 
 
 def normalize_title_key(title: str) -> str:

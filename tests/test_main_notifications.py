@@ -17,6 +17,13 @@ from app.domain.crawl import CrawlReport, SourceHealth, SourceStatus
 PROJECT = "tech-digest"
 
 
+@pytest.fixture(autouse=True)
+def no_stored_issue(monkeypatch):
+    """The handler starts from an empty bucket; tests/e2e covers a filled one."""
+    monkeypatch.setattr(main, "S3ObjectStore", lambda *a: object())
+    monkeypatch.setattr(main, "stored_issue", lambda *a: None)
+
+
 class _FakePublisher:
     """An AlarmPublisher that records each alarm, keyed like an SNS publish."""
 
@@ -248,14 +255,8 @@ class TestCrawlHealthAlert:
 class TestPartialDeliveryAlert:
     def test_alert_on_partial_failure_includes_crawl_summary(self, failing_report):
         publisher = _FakePublisher()
-        alerts.maybe_send_partial_delivery_alert(
-            publisher,
-            PROJECT,
-            success_count=2,
-            total_recipients=3,
-            failed_recipients=["bad@example.com"],
-            crawl_report=failing_report,
-        )
+        outcome = DeliveryOutcome(attempted=3, succeeded=2, failed=["bad@example.com"])
+        alerts.maybe_send_delivery_alert(publisher, PROJECT, outcome, failing_report)
         assert len(publisher.published) == 1
         published = publisher.published[0]
         assert "ALERT" in published["Subject"]
@@ -267,15 +268,25 @@ class TestPartialDeliveryAlert:
 
     def test_no_alert_on_full_success(self, failing_report):
         publisher = _FakePublisher()
-        alerts.maybe_send_partial_delivery_alert(
-            publisher,
-            PROJECT,
-            success_count=3,
-            total_recipients=3,
-            failed_recipients=[],
-            crawl_report=failing_report,
-        )
+        outcome = DeliveryOutcome(attempted=3, succeeded=3)
+        alerts.maybe_send_delivery_alert(publisher, PROJECT, outcome, failing_report)
         assert publisher.published == []
+
+    @pytest.mark.parametrize(
+        ("outcome", "says"),
+        [
+            (DeliveryOutcome(attempted=1, succeeded=1, invalid=2), "2 in the"),
+            (
+                DeliveryOutcome(attempted=1, succeeded=1, unrecorded=True),
+                "do NOT rerun",
+            ),
+        ],
+        ids=["skipped-lines", "ledger-not-written"],
+    )
+    def test_what_a_full_success_would_hide(self, outcome, says):
+        publisher = _FakePublisher()
+        alerts.maybe_send_delivery_alert(publisher, PROJECT, outcome)
+        assert says in publisher.published[0]["Message"]
 
 
 class TestEmptyDigestAlert:
@@ -523,6 +534,7 @@ class TestHandlerControlFlow:
                 # without it makes the failure paths raise inside the handler's
                 # own error handling.
                 project_name = PROJECT
+                s3_bucket_name = "bucket"
                 profile_name = None
                 default_region_name = "ap-northeast-2"
                 bedrock_region_name = "us-west-2"
@@ -647,6 +659,7 @@ class TestHandlerControlFlow:
         class _Cfg:
             class resources:
                 project_name = PROJECT
+                s3_bucket_name = "bucket"
                 profile_name = None
                 default_region_name = "ap-northeast-2"
                 bedrock_region_name = "us-west-2"
@@ -737,8 +750,8 @@ class TestNoRecipientsAlert:
     def test_partial_delivery_alert_cannot_cover_this_case(self, failing_report):
         """Pins the reason a separate alarm is needed rather than reusing that one."""
         publisher = _FakePublisher()
-        alerts.maybe_send_partial_delivery_alert(
-            publisher, PROJECT, 0, 0, [], failing_report
+        alerts.maybe_send_delivery_alert(
+            publisher, PROJECT, DeliveryOutcome(), failing_report
         )
         assert publisher.published == []
 
@@ -820,7 +833,7 @@ class TestDuplicateSendGuard:
 
     def _patch_recipients(self, monkeypatch, recipients):
         monkeypatch.setattr(
-            delivery, "_get_recipients", lambda *a, **k: list(recipients)
+            delivery, "_recipient_entries", lambda *a, **k: list(recipients)
         )
 
     def test_a_retry_of_a_completed_send_sends_nothing(self, monkeypatch, tmp_path):
@@ -860,15 +873,25 @@ class TestDuplicateSendGuard:
             "c@example.com",
         ]
 
-    def test_the_ledger_is_written_after_every_success_not_once_at_the_end(
+    def test_a_rerun_keeps_the_readers_after_the_one_it_serves(
+        self, monkeypatch, tmp_path
+    ):
+        """b failed, c was served. Serving b must not drop c from the ledger, or the
+        next run mails c again."""
+        self._patch_recipients(monkeypatch, ["b@example.com", "c@example.com"])
+        ledger = {"delivered": ["c@example.com"]}
+        _outcome, sent, writes = self._run(monkeypatch, tmp_path, ledger=ledger)
+        assert sent == ["b@example.com"]
+        assert all("c@example.com" in write["delivered"] for write in writes)
+
+    def test_the_ledger_is_written_around_every_send_not_once_at_the_end(
         self, monkeypatch, tmp_path
     ):
         """A ledger written only at the end is absent exactly when it matters."""
         self._patch_recipients(monkeypatch, ["a@example.com", "b@example.com"])
         _outcome, _sent, writes = self._run(monkeypatch, tmp_path, ledger=None)
-        assert len(writes) == 2
-        assert writes[0]["delivered"] == ["a@example.com"]
-        assert writes[1]["delivered"] == ["a@example.com", "b@example.com"]
+        a, b = "a@example.com", "b@example.com"
+        assert [w["delivered"] for w in writes] == [[], [a], [a], [a, b]]
 
     def test_a_suppressed_address_is_skipped_not_sent(self, monkeypatch, tmp_path):
         self._patch_recipients(monkeypatch, ["ok@example.com", "Gone@example.com"])
@@ -987,7 +1010,6 @@ class TestDeliveryAlertsFromTheHandler:
         monkeypatch.setattr(main, "_boto_sessions", lambda _cfg: (session, session))
         monkeypatch.setattr(main.Config, "load", classmethod(lambda cls: self._Cfg()))
         monkeypatch.setattr(main, "_setup_aws_env", lambda *a: None)
-        monkeypatch.setattr(main, "archive_suffix", lambda *a: "")
         monkeypatch.setattr(
             main,
             "fetch_and_filter_posts",
@@ -1054,7 +1076,7 @@ class TestDeliveryAlertsFromTheHandler:
         recipients = ["a@example.com", "b@example.com"]
         mailer = _FakeMailer(suppressed=recipients)
         monkeypatch.setattr(
-            delivery, "_get_recipients", lambda *a, **k: list(recipients)
+            delivery, "_recipient_entries", lambda *a, **k: list(recipients)
         )
 
         outcome = delivery.process_newsletter_emails(

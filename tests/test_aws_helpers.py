@@ -5,7 +5,7 @@ Uses fake boto clients; no real AWS."""
 from __future__ import annotations
 
 import email
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from botocore.exceptions import (
@@ -16,16 +16,14 @@ from botocore.exceptions import (
 )
 
 from app.adapters.aws import (
-    check_and_download_from_s3,
+    S3ObjectStore,
     get_ssm_param_value,
     html_to_text,
-    read_s3_json,
     send_email,
     submit_batch_job,
-    upload_to_s3,
     wait_for_batch_job_completion,
-    write_s3_json,
 )
+from app.domain.errors import ObjectChanged
 
 
 def _client_error(code: str) -> ClientError:
@@ -212,81 +210,6 @@ class TestHtmlToText:
         ses = _FakeSES()
         send_email(_FakeSession(ses), "s", "no-at-sign", ["to@example.com"], "<p>x</p>")
         assert "List-Unsubscribe" not in ses.sent[0]["RawMessage"]["Data"]
-
-
-# --------------------------------------------------------------------------- #
-# upload_to_s3
-# --------------------------------------------------------------------------- #
-class _FakeS3Upload:
-    def __init__(self):
-        self.calls: list[tuple] = []
-
-    def upload_file(self, path, bucket, key):
-        self.calls.append((path, bucket, key))
-
-
-class TestUploadToS3:
-    def test_missing_file_returns_false(self, tmp_path):
-        s3 = _FakeS3Upload()
-        ok = upload_to_s3(_FakeSession(s3), tmp_path / "nope.txt", "bucket")
-        assert ok is False and s3.calls == []
-
-    def test_empty_bucket_returns_false(self, tmp_path):
-        f = tmp_path / "a.html"
-        f.write_text("x")
-        s3 = _FakeS3Upload()
-        ok = upload_to_s3(_FakeSession(s3), f, "")
-        assert ok is False
-
-    def test_prefix_joined_and_stripped(self, tmp_path):
-        f = tmp_path / "a.html"
-        f.write_text("x")
-        s3 = _FakeS3Upload()
-        ok = upload_to_s3(_FakeSession(s3), f, "bucket", s3_prefix="/news/")
-        assert ok is True
-        assert s3.calls[0][2] == "news/a.html"
-
-    def test_no_prefix_uses_bare_name(self, tmp_path):
-        f = tmp_path / "a.html"
-        f.write_text("x")
-        s3 = _FakeS3Upload()
-        upload_to_s3(_FakeSession(s3), f, "bucket")
-        assert s3.calls[0][2] == "a.html"
-
-
-# --------------------------------------------------------------------------- #
-# check_and_download_from_s3
-# --------------------------------------------------------------------------- #
-class TestCheckAndDownload:
-    def test_missing_args_returns_false(self, tmp_path):
-        assert (
-            check_and_download_from_s3(_FakeSession(object()), "", "k", tmp_path / "x")
-            is False
-        )
-
-    def test_404_returns_false(self, tmp_path):
-        class _S3:
-            def head_object(self, **kwargs):
-                raise _client_error("404")
-
-        ok = check_and_download_from_s3(
-            _FakeSession(_S3()), "bucket", "key", tmp_path / "out.txt"
-        )
-        assert ok is False
-
-    def test_success_downloads(self, tmp_path):
-        out = tmp_path / "sub" / "out.txt"
-
-        class _S3:
-            def head_object(self, **kwargs):
-                return {}
-
-            def download_file(self, bucket, key, dest):
-                Path(dest).write_text("downloaded")
-
-        ok = check_and_download_from_s3(_FakeSession(_S3()), "bucket", "key", out)
-        assert ok is True
-        assert out.read_text() == "downloaded"
 
 
 # --------------------------------------------------------------------------- #
@@ -482,97 +405,104 @@ class TestWaitForBatchJob:
 
 
 # --------------------------------------------------------------------------- #
-# read_s3_json / write_s3_json
-#
-# These back the delivery ledger, whose contract is FAIL OPEN: every way of not
-# getting an answer must look the same to the caller (None), because sending a
-# duplicate issue is an annoyance while withholding one is the failure the
-# pipeline exists to avoid.
+# S3ObjectStore
 # --------------------------------------------------------------------------- #
-class _FakeS3Objects:
-    def __init__(self, body: bytes | None = None, error: ClientError | None = None):
-        self._body = body
-        self._error = error
-        self.puts: list[dict] = []
+class _FakeBucket:
+    """One bucket with S3's conditional writes, or one that fails every call."""
 
-    def get_object(self, **kwargs):
-        if self._error:
-            raise self._error
-        return {"Body": _FakeBody(self._body or b"")}
+    def __init__(self, objects=None, error: ClientError | None = None):
+        self.objects: dict[str, bytes] = dict(objects or {})
+        self.error = error
+        self.types: dict[str, str] = {}
 
-    def put_object(self, **kwargs):
-        if self._error:
-            raise self._error
-        self.puts.append(kwargs)
-        return {}
+    def _etag(self, key: str) -> str:
+        return f'"{hash(self.objects[key])}"'
 
+    def get_object(self, Bucket, Key):
+        if self.error or Key not in self.objects:
+            raise self.error or _client_error("NoSuchKey")
+        body = self.objects[Key]
+        return {"Body": SimpleNamespace(read=lambda: body), "ETag": self._etag(Key)}
 
-class _FakeBody:
-    def __init__(self, data: bytes):
-        self._data = data
-
-    def read(self):
-        return self._data
-
-
-class TestReadS3Json:
-    def test_reads_a_json_object(self):
-        client = _FakeS3Objects(body=b'{"delivered": ["a@example.com"]}')
-        out = read_s3_json(_FakeSession(client), "bucket", "key.json")
-        assert out == {"delivered": ["a@example.com"]}
-
-    def test_missing_object_is_none(self):
-        client = _FakeS3Objects(error=_client_error("NoSuchKey"))
-        assert read_s3_json(_FakeSession(client), "bucket", "key.json") is None
-
-    def test_other_client_error_is_also_none(self):
-        """Absent and unreadable are the same answer to every caller so far; the
-        log line is what distinguishes them."""
-        client = _FakeS3Objects(error=_client_error("AccessDenied"))
-        assert read_s3_json(_FakeSession(client), "bucket", "key.json") is None
-
-    def test_malformed_json_is_none(self):
-        client = _FakeS3Objects(body=b"{not json")
-        assert read_s3_json(_FakeSession(client), "bucket", "key.json") is None
-
-    def test_json_that_is_not_an_object_is_none(self):
-        client = _FakeS3Objects(body=b'["a@example.com"]')
-        assert read_s3_json(_FakeSession(client), "bucket", "key.json") is None
-
-    def test_undecodable_bytes_are_none(self):
-        client = _FakeS3Objects(body=b"\xff\xfe not utf-8")
-        assert read_s3_json(_FakeSession(client), "bucket", "key.json") is None
-
-    @pytest.mark.parametrize("bucket,key", [("", "k"), ("b", ""), ("", "")])
-    def test_missing_bucket_or_key_is_none(self, bucket, key):
-        client = _FakeS3Objects(body=b"{}")
-        assert read_s3_json(_FakeSession(client), bucket, key) is None
+    def put_object(
+        self, Bucket, Key, Body, ContentType, IfMatch=None, IfNoneMatch=None
+    ):
+        if self.error:
+            raise self.error
+        exists = Key in self.objects
+        if (IfNoneMatch and exists) or (
+            IfMatch and not (exists and IfMatch == self._etag(Key))
+        ):
+            raise _client_error("PreconditionFailed")
+        self.objects[Key] = Body
+        self.types[Key] = ContentType
+        return {"ETag": self._etag(Key)}
 
 
-class TestWriteS3Json:
-    def test_writes_utf8_json(self):
-        client = _FakeS3Objects()
-        assert write_s3_json(
-            _FakeSession(client),
-            "bucket",
-            "key.json",
-            {"delivered": ["가@example.com"]},
-        )
-        put = client.puts[0]
-        assert put["Bucket"] == "bucket"
-        assert put["Key"] == "key.json"
-        assert put["ContentType"] == "application/json"
-        # ensure_ascii=False, so non-ASCII survives as itself.
-        assert "가@example.com" in put["Body"].decode("utf-8")
+def _store(bucket: _FakeBucket) -> S3ObjectStore:
+    return S3ObjectStore(_FakeSession(bucket), "bucket")
 
-    def test_client_error_returns_false(self):
-        client = _FakeS3Objects(error=_client_error("AccessDenied"))
-        assert not write_s3_json(_FakeSession(client), "bucket", "key.json", {"a": 1})
 
-    @pytest.mark.parametrize("bucket,key", [("", "k"), ("b", "")])
-    def test_missing_bucket_or_key_returns_false(self, bucket, key):
-        client = _FakeS3Objects()
-        assert not write_s3_json(_FakeSession(client), bucket, key, {"a": 1})
+class TestS3ObjectStore:
+    @pytest.mark.parametrize(
+        ("prefix", "key"), [("/news/", "news/a.html"), ("", "a.html")]
+    )
+    def test_upload_joins_the_prefix_and_sets_the_type(self, tmp_path, prefix, key):
+        (tmp_path / "a.html").write_text("x")
+        bucket = _FakeBucket()
+        assert _store(bucket).upload(tmp_path / "a.html", prefix)
+        assert bucket.objects == {key: b"x"} and bucket.types[key] == "text/html"
+
+    def test_a_new_upload_never_replaces(self, tmp_path):
+        (tmp_path / "a.html").write_text("rebuilt")
+        bucket = _FakeBucket({"a.html": b"what readers got"})
+        with pytest.raises(ObjectChanged):
+            _store(bucket).upload(tmp_path / "a.html", new=True)
+        assert bucket.objects["a.html"] == b"what readers got"
+
+    def test_download(self, tmp_path):
+        out = tmp_path / "sub" / "out.txt"
+        assert _store(_FakeBucket({"k": b"data"})).download("k", out)
+        assert out.read_bytes() == b"data"
+        assert not _store(_FakeBucket()).download("k", tmp_path / "none")
+        assert not (tmp_path / "none").exists()
+
+    @pytest.mark.parametrize(
+        "bucket",
+        [
+            _FakeBucket(),
+            _FakeBucket(error=_client_error("AccessDenied")),
+            _FakeBucket({"k": b"{not json"}),
+            _FakeBucket({"k": b'["a list"]'}),
+            _FakeBucket({"k": b"\xff\xfe not utf-8"}),
+        ],
+        ids=["absent", "denied", "malformed", "not-an-object", "undecodable"],
+    )
+    def test_no_usable_json_is_none(self, bucket):
+        """The ledger fails open: every way of not getting an answer looks the same,
+        because withholding an issue is worse than repeating one."""
+        assert _store(bucket).read_json("k") is None
+
+    def test_json_round_trip_keeps_non_ascii(self):
+        bucket = _FakeBucket()
+        assert _store(bucket).write_json("k", {"delivered": ["가@example.com"]})
+        assert "가@example.com" in bucket.objects["k"].decode("utf-8")
+        assert _store(bucket).read_json("k") == {"delivered": ["가@example.com"]}
+
+    def test_a_failed_write_is_false(self):
+        denied = _FakeBucket(error=_client_error("AccessDenied"))
+        assert not _store(denied).write_json("k", {})
+
+    @pytest.mark.parametrize("before", [{}, {"k": b"{}"}], ids=["absent", "present"])
+    def test_two_writers_who_read_the_same_version_conflict(self, before):
+        bucket = _FakeBucket(before)
+        first, second = _store(bucket), _store(bucket)
+        first.read_json("k")
+        second.read_json("k")
+        assert first.write_json("k", {"by": 1}) and first.write_json("k", {"by": 2})
+        with pytest.raises(ObjectChanged):
+            second.write_json("k", {"by": 3})
+        assert first.read_json("k") == {"by": 2}
 
 
 class TestSuppressedDestinations:

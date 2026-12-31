@@ -1,7 +1,6 @@
 """Sending the issue: who gets it, and a ledger so a retry never sends twice."""
 
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -10,9 +9,9 @@ from typing import Final
 
 from app.application.ports import Mailer, ObjectStore
 from app.configs import Config
-from app.domain.alarms import validate_emails
+from app.domain.alarms import validate_email, validate_emails
 from app.domain.constants import ISSUE_LANGUAGE, LocalPaths, S3Paths
-from app.domain.newsletter import header_title
+from app.domain.newsletter import header_title, issue_filename
 from app.domain.text import mask_emails
 
 logger = logging.getLogger(__name__)
@@ -24,40 +23,22 @@ SEND_INTERVAL_SECONDS: Final[float] = 1.1
 # Where an explicit --recipients run archives its build, under the newsletters/
 # and articles/ prefixes, so a test send never replaces a delivered issue.
 TEST_RUN_PREFIX: Final[str] = "tests"
-# Where a retry of an already-(partly-)sent issue archives its rebuild.
-RETRY_PREFIX: Final[str] = "retries"
 
 
-def archive_suffix(
-    config: Config,
-    store: ObjectStore,
-    date_suffix: str,
-    recipients: str | None,
-) -> str:
-    """Where under newsletters/ and articles/ this run's build is archived.
+def stored_issue(
+    config: Config, store: ObjectStore, date_suffix: str, root_dir: Path
+) -> Path | None:
+    """The issue of this date if a run already built it, copied to disk.
 
-    The archive key is the issue's stage and date, and the bucket keeps
-    no versions, so only the run that actually delivers the issue may write the
-    canonical key. Two other runs build the same issue: an explicit --recipients
-    test send, and a retry of a run that had already sent to someone (a Spot
-    reclaim or OOM after the send loop began). Either would replace the record of
-    what readers received with a rebuild that can carry different posts.
+    An issue is written once. A run that finds it sends what is left of it, so
+    readers served before and after a crash, a rejected send or a missing
+    recipients file get the same mail, and no model is paid for twice.
     """
-    if recipients is not None:
-        return TEST_RUN_PREFIX
-    ledger_key = _delivery_ledger_key(config, date_suffix)
-    if _already_delivered(store, config, ledger_key):
-        attempt = os.environ.get("AWS_BATCH_JOB_ATTEMPT") or datetime.now(UTC).strftime(
-            "%Y%m%dT%H%M%S"
-        )
-        logger.warning(
-            "This issue was already sent to some readers; archiving this "
-            "rebuild under '%s/%s' instead of replacing the delivered copy.",
-            RETRY_PREFIX,
-            attempt,
-        )
-        return f"{RETRY_PREFIX}/{attempt}"
-    return ""
+    name = issue_filename("newsletter", config.resources.stage, date_suffix)
+    prefix = (config.resources.s3_prefix or "").strip("/")
+    key = f"{prefix}/{S3Paths.NEWSLETTERS.value}/{name}".lstrip("/")
+    path = root_dir / LocalPaths.OUTPUTS_DIR.value / name
+    return path if store.download(key, path) else None
 
 
 @dataclass
@@ -79,6 +60,10 @@ class DeliveryOutcome:
     attempted: int = 0
     succeeded: int = 0
     failed: list[str] = field(default_factory=list)
+    #: Lines of the recipients file that hold no valid address.
+    invalid: int = 0
+    #: The ledger could not be written, so a rerun would send again.
+    unrecorded: bool = False
 
 
 def process_newsletter_emails(
@@ -91,10 +76,12 @@ def process_newsletter_emails(
     recipients: list[str] | None = None,
 ) -> DeliveryOutcome:
     override = recipients is not None
-    recipients = _get_recipients(config, store, root_dir, recipients)
+    entries = _recipient_entries(config, store, root_dir, recipients)
+    recipients = _unique(validate_emails(entries))
+    invalid = sum(not validate_email(entry) for entry in entries)
     if not recipients:
         logger.warning("No recipients found, skipping email sending.")
-        return DeliveryOutcome()
+        return DeliveryOutcome(invalid=invalid)
     newsletter_content = _get_newsletter_content(newsletter_path)
     if not newsletter_content:
         logger.error("Failed to read newsletter content, skipping email sending.")
@@ -106,7 +93,7 @@ def process_newsletter_emails(
     # the ledger. The ledger governs the list-driven issue, which is the only thing
     # a retry can duplicate.
     ledger_key = None if override else _delivery_ledger_key(config, date_suffix)
-    return _send_emails_to_recipients(
+    outcome = _send_emails_to_recipients(
         recipients,
         newsletter_content,
         date_suffix,
@@ -115,6 +102,8 @@ def process_newsletter_emails(
         mailer,
         ledger_key=ledger_key,
     )
+    outcome.invalid = invalid
+    return outcome
 
 
 def _delivery_ledger_key(config: Config, date_suffix: str) -> str:
@@ -128,17 +117,19 @@ def _delivery_ledger_key(config: Config, date_suffix: str) -> str:
     return f"{prefix}/{S3Paths.DELIVERIES.value}/{name}".lstrip("/")
 
 
-def _already_delivered(store: ObjectStore, config: Config, ledger_key: str) -> set[str]:
-    """Addresses this issue has already reached, lowercased for comparison.
+def _already_delivered(
+    store: ObjectStore, config: Config, ledger_key: str
+) -> list[str]:
+    """Addresses this issue has already reached, as the ledger spells them.
 
-    Fails OPEN: an unreadable or absent ledger yields an empty set, so the run
+    Fails OPEN: an unreadable or absent ledger yields an empty list, so the run
     sends to everyone. That is the pre-existing behaviour, and it is the right way
     to be wrong — a duplicate issue is an annoyance, an issue nobody receives is
     the failure this pipeline exists to avoid.
     """
     ledger = store.read_json(ledger_key)
     if not ledger:
-        return set()
+        return []
     delivered = ledger.get("delivered")
     if not isinstance(delivered, list):
         logger.warning(
@@ -147,8 +138,8 @@ def _already_delivered(store: ObjectStore, config: Config, ledger_key: str) -> s
             config.resources.s3_bucket_name,
             ledger_key,
         )
-        return set()
-    return {item.strip().lower() for item in delivered if isinstance(item, str)}
+        return []
+    return [item for item in delivered if isinstance(item, str)]
 
 
 def _record_delivery(
@@ -156,13 +147,17 @@ def _record_delivery(
     config: Config,
     ledger_key: str,
     delivered: list[str],
-) -> None:
-    """Persist the delivered set. Called after EVERY successful send.
+) -> bool:
+    """Persist the delivered set. Called around EVERY send.
 
     Once per recipient rather than once per run, because the crash this guards
     against can land in the middle of the loop: a ledger written only at the end
     would be absent exactly when it is needed, and the retry would re-send to
     everyone — which is the bug.
+
+    Raises:
+        ObjectChanged: Another run is sending this issue. Stopping is what keeps
+            readers from getting it twice.
     """
     written = store.write_json(
         ledger_key,
@@ -181,9 +176,10 @@ def _record_delivery(
             config.resources.s3_bucket_name,
             ledger_key,
         )
+    return written
 
 
-def _get_recipients(
+def _recipient_entries(
     config: Config,
     store: ObjectStore,
     root_dir: Path,
@@ -192,13 +188,14 @@ def _get_recipients(
     # `is not None`: an explicit but empty override must reach nobody, never the
     # list (the override has already turned the delivery ledger off).
     if recipients is not None:
-        return _unique(validate_emails(recipients))
+        return recipients
     filename = recipients_filename(config)
     recipients_path = root_dir / LocalPaths.ASSETS_DIR.value / filename
     if _download_recipients_file(store, config, filename, recipients_path):
-        return _unique(
-            validate_emails(recipients_path.read_text(encoding="utf-8").splitlines())
-        )
+        # utf-8-sig: a list saved by a Windows editor starts with a BOM, which made
+        # its first address invalid.
+        lines = recipients_path.read_text(encoding="utf-8-sig").splitlines()
+        return [line for line in lines if line.strip()]
     return []
 
 
@@ -259,15 +256,19 @@ def _send_emails_to_recipients(
     not yet reached. An issue-level marker could only say "all" or "none".
     """
     subject = f"[{date_suffix}] {header_title(config.newsletter.header_title)}"
-    already = _already_delivered(store, config, ledger_key) if ledger_key else set()
+    delivered = _already_delivered(store, config, ledger_key) if ledger_key else []
+    already = {address.strip().lower() for address in delivered}
     blocked = mailer.suppressed_destinations()
     outcome = DeliveryOutcome(resolved=len(recipients))
-    delivered: list[str] = []
+
+    def record() -> None:
+        if ledger_key:
+            written = _record_delivery(store, config, ledger_key, delivered)
+            outcome.unrecorded = not written
 
     for recipient in recipients:
         if recipient.strip().lower() in already:
             outcome.skipped += 1
-            delivered.append(recipient)
             logger.info(
                 "Skipping '%s': this issue was already delivered to them.",
                 mask_emails(recipient),
@@ -282,12 +283,14 @@ def _send_emails_to_recipients(
                 mask_emails(recipient),
             )
             continue
+        # Before the mail as well as after it: a run that has lost the ledger to
+        # another one stops here, so two runs of one issue do not both mail a reader.
+        record()
         outcome.attempted += 1
         if mailer.send(subject, str(config.newsletter.sender), [recipient], content):
             outcome.succeeded += 1
             delivered.append(recipient)
-            if ledger_key:
-                _record_delivery(store, config, ledger_key, delivered)
+            record()
         else:
             outcome.failed.append(recipient)
         # Only after a real SES call — a skipped recipient has nothing to pace.

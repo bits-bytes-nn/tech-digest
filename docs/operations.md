@@ -67,7 +67,21 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
 2. 그 뒤로 stage 설정을 바꿨다면 설정도 되돌립니다. 설정은 Git에 없으므로, 같은 `build`의
    `BUILD_CONFIG_SHA256`이 `shasum -a 256 app/configs/config-<stage>.yaml`의 앞 12자리와 같은지
    확인합니다.
+   옛 설정 파일이 없으면 그 커밋의 이미지에서 꺼냅니다. 이미지에는 `/srv/app/configs/`에 들어 있습니다.
 3. 위의 배포 3번과 5번을 그대로 합니다.
+
+나쁜 배포를 발송 시각 전에 고칠 수 없으면 스케줄을 먼저 끕니다. 이미 시작했으면 잡을 끝냅니다. 고친 뒤
+스케줄을 다시 켜고 [놓친 호를 보냅니다](#발송).
+
+```bash
+aws events disable-rule --name tech-digest-<stage>-batch --region ap-northeast-2 --profile <profile>
+aws batch terminate-job --job-id <id> --reason "bad deploy" --region ap-northeast-2 --profile <profile>
+```
+
+### 모델에 장애가 났을 때
+
+`Empty Digest`나 `Model Failures`의 사유가 모델 호출 실패이고 오래갈 것 같으면, stage 설정의 모델 ID를
+`app/domain/constants.py`의 `LanguageModelId` 가운데 다른 것으로 바꿔 배포하고 놓친 호를 보냅니다.
 
 ### 실행 누락 경보를 처음 만들 때
 
@@ -115,19 +129,24 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 
 - **정기 발송을 놓쳤을 때:** 원래 발행일을 주고 수신자 없이 돌립니다. 날짜를 빼면 수집 기간과 원장이
   오늘 날짜로 바뀝니다. 일부에게만 나간 호도 같은 명령으로 마칩니다. 원장이 이미 받은 사람을
-  건너뛰므로 두 번 가지 않습니다. 글은 다시 고르고 요약하므로, 앞서 받은 사람의 호와 문장이
-  다를 수 있습니다.
+  건너뛰므로 두 번 가지 않습니다. 호가 이미 만들어져 있으면 그대로 이어 보내고 모델을 부르지
+  않습니다. 먼저 Batch 콘솔에서 같은 스테이지의 잡이 대기하거나 돌고 있지 않은지 봅니다.
 
   ```bash
   uv run python -m app.run_batch --stage prod --end-date <발행일>
   ```
 
+- **잘못 만든 호를 다시 만들어야 할 때:** 그 호의 보관본을 지우고 위 명령을 돌립니다. 이미 받은
+  사람에게도 고친 호를 보내려면 원장도 지웁니다.
+  `aws s3 rm s3://<bucket>/<prefix>/newsletters/newsletter-<stage>-<date>-ko.html --profile <profile>`
 - **일부러 같은 호를 다시 보내야 할 때:** 특정 주소로만 보내려면 `--recipients you@example.com`을
   씁니다. 지정 발송은 원장을 읽지도 쓰지도 않으므로 몇 번이든 됩니다. **목록 전체에** 다시 보내려면
   그 호의 원장을 지워야 합니다:
-  `aws s3 rm s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-<lang>.json`. 런타임 역할에는
+  `aws s3 rm s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-ko.json --profile <profile>`. 런타임 역할에는
   `s3:DeleteObject`가 없으므로 운영자 자격 증명으로 지우세요. 지우지 않고 목록 발송을 다시 돌리면
   전원이 건너뛰어지고 "이미 다 받았다"는 로그만 남습니다.
+- **"another run"이나 `ObjectChanged`로 실패했을 때:** 두 실행이 같은 호를 보내다가 하나가 멈춘 것입니다.
+  남은 실행이 끝났는지 보고, 끝났는데도 못 받은 사람이 있으면 위 명령을 한 번 더 돌립니다.
 - **같은 호를 두 번 받았을 때:** 전달 원장이 동작하지 않은 것입니다. 로그에서
   `Could not update the delivery ledger`를 찾아 S3 쓰기 실패를 확인하고, 원장 객체가 존재하는지
   보세요. 원장은 **fail open**이라 못 읽으면 전원에게 보냅니다.

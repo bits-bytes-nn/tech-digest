@@ -7,6 +7,7 @@ service a request is for is read from its signature.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import struct
@@ -67,6 +68,8 @@ class World:
     mails: list[tuple[str, str]] = field(default_factory=list)
     alerts: list[tuple[str, str]] = field(default_factory=list)
     unexpected: list[str] = field(default_factory=list)
+    model_calls: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
         listed = "\n".join(self.recipients).encode()
@@ -148,6 +151,10 @@ class _ApiError(Exception):
         self.status, self.code = status, code
 
 
+def _etag(body: bytes) -> str:
+    return f'"{hashlib.sha256(body).hexdigest()[:32]}"'
+
+
 def _png(width: int = 800, height: int = 40) -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
         crc = struct.pack(">I", zlib.crc32(kind + data))
@@ -171,13 +178,18 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def _reply(
-        self, status: int, body: bytes | str = b"", kind: str = "text/html"
+        self,
+        status: int,
+        body: bytes | str = b"",
+        kind: str = "text/html",
+        etag: str = "",
     ) -> None:
         data = body.encode() if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("ETag", '"e2e"')
+        if etag:
+            self.send_header("ETag", etag)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
@@ -232,12 +244,23 @@ class _Handler(BaseHTTPRequestHandler):
             self._unknown(path, b"")
 
     def _s3(self, path: str, body: bytes) -> None:
+        with self.world.lock:  # conditional writes are atomic in S3
+            self._s3_locked(path, body)
+
+    def _s3_locked(self, path: str, body: bytes) -> None:
         key = path.removeprefix(f"/{BUCKET}/")
+        stored = self.world.objects.get(key)
         if self.command == "PUT":
+            wanted = self.headers.get("If-Match")
+            taken = self.headers.get("If-None-Match") == "*" and stored is not None
+            if taken or (wanted and wanted != _etag(stored or b"")):
+                code = "<Error><Code>PreconditionFailed</Code></Error>"
+                self._reply(412, code, "application/xml")
+                return
             self.world.objects[key] = body
-            self._reply(200)
-        elif key in self.world.objects:
-            self._reply(200, self.world.objects[key], "application/octet-stream")
+            self._reply(200, etag=_etag(body))
+        elif stored is not None:
+            self._reply(200, stored, "application/octet-stream", etag=_etag(stored))
         else:
             self._reply(404, "<Error><Code>NoSuchKey</Code></Error>", "application/xml")
 
@@ -288,6 +311,7 @@ class _Handler(BaseHTTPRequestHandler):
             blocks = [*request.get("system", [])]
             for message in request["messages"]:
                 blocks += message["content"]
+            self.world.model_calls += 1
             text = self.world.answer("\n".join(b.get("text", "") for b in blocks))
             reply = {
                 "output": {

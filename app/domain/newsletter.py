@@ -186,6 +186,12 @@ class BuildConfiguration(BaseModel):
     convert_to_images: bool = False
 
 
+def issue_filename(kind: str, stage: str, date_suffix: str, index: int = 0) -> str:
+    """The name of an issue's file on disk and in the archive."""
+    parts = [kind, stage, date_suffix, ISSUE_LANGUAGE]
+    return "-".join([*parts, f"a{index:02d}"] if index else parts) + ".html"
+
+
 def header_title(configured: str | None) -> str:
     """The issue's title: the stage config's, else the renderer's default.
 

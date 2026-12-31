@@ -21,6 +21,13 @@ from app.application import alerts, delivery, pipeline
 from app.application.delivery import DeliveryOutcome
 
 
+@pytest.fixture(autouse=True)
+def no_stored_issue(monkeypatch):
+    """The handler starts from an empty bucket; tests/e2e covers a filled one."""
+    monkeypatch.setattr(main, "S3ObjectStore", lambda *a: object())
+    monkeypatch.setattr(main, "stored_issue", lambda *a: None)
+
+
 class TestRunBatchRecipients:
     def test_only_invalid_addresses_refuse_to_fall_back(self, monkeypatch):
         # "--recipients" with nothing valid used to become "null", which means
@@ -269,12 +276,9 @@ class TestRecipientsOverrideInTheContainer:
                 downloads.append(key)
                 return True
 
-        assert (
-            delivery._get_recipients(
-                self._Cfg(), _Store(), tmp_path, ["not-an-address"]
-            )
-            == []
-        )
+        assert delivery._recipient_entries(
+            self._Cfg(), _Store(), tmp_path, ["not-an-address"]
+        ) == ["not-an-address"]
         assert downloads == []
 
     def test_the_override_reaches_the_send_phase_and_archives_as_a_test(
@@ -295,7 +299,7 @@ class TestRecipientsOverrideInTheContainer:
         )
 
         def build(*a, **k):
-            seen["archive_suffix"] = k["archive_suffix"]
+            seen["test_run"] = k["test_run"]
             return tmp_path / "n.html"
 
         def send(_path, _date, _cfg, _store, _mailer, _root, recipients):
@@ -306,86 +310,7 @@ class TestRecipientsOverrideInTheContainer:
         monkeypatch.setattr(main, "process_newsletter_emails", send)
         result = main.handler({"RECIPIENTS": "me@example.com"}, None)
         assert result["statusCode"] == 200
-        assert seen == {"archive_suffix": "tests", "recipients": ["me@example.com"]}
-
-
-class TestArchiveKeys:
-    """Only the run that delivers an issue may write its canonical archive key:
-    the bucket keeps no versions, and a rebuild can carry different posts."""
-
-    _Cfg = TestRecipientsOverrideInTheContainer._Cfg
-
-    def _suffix(self, monkeypatch, delivered, recipients=None, attempt=None):
-        monkeypatch.setattr(delivery, "_already_delivered", lambda *a: set(delivered))
-        if attempt:
-            monkeypatch.setenv("AWS_BATCH_JOB_ATTEMPT", attempt)
-        else:
-            monkeypatch.delenv("AWS_BATCH_JOB_ATTEMPT", raising=False)
-        return delivery.archive_suffix(self._Cfg(), object(), "2026-10-10", recipients)
-
-    def test_the_scheduled_first_attempt_writes_the_canonical_key(self, monkeypatch):
-        assert self._suffix(monkeypatch, delivered=[]) == ""
-
-    def test_a_test_send_archives_under_tests(self, monkeypatch):
-        assert self._suffix(
-            monkeypatch, delivered=["a@x.com"], recipients="me@x.com"
-        ) == ("tests")
-
-    def test_a_retry_after_sending_does_not_replace_the_delivered_copy(
-        self, monkeypatch
-    ):
-        assert self._suffix(monkeypatch, delivered=["a@x.com"], attempt="2") == (
-            "retries/2"
-        )
-
-    def test_a_retry_outside_batch_is_keyed_by_the_utc_clock(self, monkeypatch):
-        # A local rerun has no AWS_BATCH_JOB_ATTEMPT; the wall clock
-        # still keeps each rebuild apart from the delivered copy.
-        from datetime import UTC, datetime
-
-        class _Frozen(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                assert tz is UTC
-                return datetime(2026, 10, 10, 9, 30, 5, tzinfo=UTC)
-
-        monkeypatch.setattr(delivery, "datetime", _Frozen)
-        assert self._suffix(monkeypatch, delivered=["a@x.com"]) == (
-            "retries/20261010T093005"
-        )
-
-    @pytest.mark.parametrize(
-        ("suffix", "expected"),
-        [
-            ("", ["newsletters", "articles"]),
-            ("tests", ["newsletters/tests", "articles/tests"]),
-        ],
-    )
-    def test_uploads_use_the_suffix(self, monkeypatch, tmp_path, suffix, expected):
-        prefixes = []
-        newsletter = tmp_path / "n.html"
-        article = tmp_path / "articles" / "a.html"
-        monkeypatch.setattr(pipeline, "_prepare_and_save_posts", lambda *a: tmp_path)
-        monkeypatch.setattr(pipeline, "_generate_greeting", lambda *a: "hi")
-        monkeypatch.setattr(
-            pipeline, "_build_newsletter", lambda *a: (newsletter, [article.name])
-        )
-        monkeypatch.setattr(
-            pipeline,
-            "_upload_files",
-            lambda _paths, prefix, *a: prefixes.append(prefix),
-        )
-        pipeline.process_posts_and_create_newsletter(
-            [],
-            "2026-10-10",
-            self._Cfg(),
-            None,
-            None,
-            None,
-            tmp_path,
-            archive_suffix=suffix,
-        )
-        assert prefixes == expected
+        assert seen == {"test_run": True, "recipients": ["me@example.com"]}
 
 
 class TestModelFailureAlert:
@@ -510,7 +435,6 @@ class TestModelFailureAlertFromTheHandler:
         monkeypatch.setattr(main.Config, "load", classmethod(lambda cls: _Cfg()))
         monkeypatch.setattr(main, "_setup_aws_env", lambda *a: None)
         monkeypatch.setattr(main, "log_run_summary", lambda *a, **k: None)
-        monkeypatch.setattr(main, "archive_suffix", lambda *a: "")
         monkeypatch.setattr(
             main,
             "fetch_and_filter_posts",
