@@ -1,5 +1,6 @@
 import json
 import logging
+import mimetypes
 import re
 import time
 from email.mime.multipart import MIMEMultipart
@@ -18,6 +19,7 @@ from app.domain.constants import (
     BATCH_ATTEMPTS,
     BATCH_RUNNABLE_LIMIT_MINUTES,
 )
+from app.domain.errors import ObjectChanged
 from app.domain.text import mask_emails
 
 logger = logging.getLogger(__name__)
@@ -35,99 +37,6 @@ DEFAULT_BATCH_TIMEOUT: int = (
 _TRANSIENT_BATCH_ERROR_CODES: frozenset[str] = frozenset(
     {"ServerException", "ThrottlingException", "TooManyRequestsException"}
 )
-
-
-def check_and_download_from_s3(
-    boto_session: boto3.Session,
-    s3_bucket_name: str,
-    s3_key: str,
-    local_path: Path,
-) -> bool:
-    if not all([s3_bucket_name, s3_key]):
-        logger.error("S3 bucket name and key are required.")
-        return False
-    s3_client = boto_session.client("s3")
-    try:
-        s3_client.head_object(Bucket=s3_bucket_name, Key=s3_key)
-    except (ClientError, BotoCoreError) as e:
-        if isinstance(e, ClientError) and e.response["Error"]["Code"] == "404":
-            logger.warning("File not found in S3: s3://%s/%s", s3_bucket_name, s3_key)
-        else:
-            logger.error("Failed to check S3 object existence: %s", e)
-        return False
-    try:
-        local_path.parent.mkdir(parents=True, exist_ok=True)
-        s3_client.download_file(s3_bucket_name, s3_key, str(local_path))
-        logger.info(
-            "Successfully downloaded 's3://%s/%s' to '%s'",
-            s3_bucket_name,
-            s3_key,
-            local_path,
-        )
-        return True
-    except (ClientError, BotoCoreError) as e:
-        logger.error("Failed to download from S3: %s", e)
-        return False
-
-
-def read_s3_json(
-    boto_session: boto3.Session, s3_bucket_name: str, s3_key: str
-) -> dict[str, Any] | None:
-    """A small JSON object from S3, or None when there is no usable answer.
-
-    None covers BOTH "the object does not exist" and "the read failed", because
-    every caller so far treats them the same way — and the log line says which it
-    was. A caller that needs to distinguish them must not use this.
-    """
-    if not all([s3_bucket_name, s3_key]):
-        logger.error("S3 bucket name and key are required.")
-        return None
-    try:
-        response = boto_session.client("s3").get_object(
-            Bucket=s3_bucket_name, Key=s3_key
-        )
-        payload = json.loads(response["Body"].read().decode("utf-8"))
-    except (ClientError, BotoCoreError) as e:
-        code = e.response["Error"]["Code"] if isinstance(e, ClientError) else ""
-        if code in ("NoSuchKey", "404"):
-            logger.info("No object at 's3://%s/%s'.", s3_bucket_name, s3_key)
-        else:
-            logger.error("Failed to read 's3://%s/%s': %s", s3_bucket_name, s3_key, e)
-        return None
-    except (ValueError, UnicodeDecodeError) as e:
-        logger.error(
-            "Object 's3://%s/%s' is not readable JSON: %s", s3_bucket_name, s3_key, e
-        )
-        return None
-    if not isinstance(payload, dict):
-        logger.error(
-            "Object 's3://%s/%s' is JSON but not an object.", s3_bucket_name, s3_key
-        )
-        return None
-    return payload
-
-
-def write_s3_json(
-    boto_session: boto3.Session,
-    s3_bucket_name: str,
-    s3_key: str,
-    payload: dict[str, Any],
-) -> bool:
-    """Write a small JSON object to S3, overwriting. False on any failure."""
-    if not all([s3_bucket_name, s3_key]):
-        logger.error("S3 bucket name and key are required.")
-        return False
-    try:
-        boto_session.client("s3").put_object(
-            Bucket=s3_bucket_name,
-            Key=s3_key,
-            Body=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
-            ContentType="application/json",
-        )
-        return True
-    except (ClientError, BotoCoreError) as e:
-        logger.error("Failed to write 's3://%s/%s': %s", s3_bucket_name, s3_key, e)
-        return False
 
 
 def get_ssm_param_value(boto_session: boto3.Session, param_name: str) -> str:
@@ -332,35 +241,6 @@ def submit_batch_job(
         return None
 
 
-def upload_to_s3(
-    boto_session: boto3.Session,
-    local_path: Path,
-    s3_bucket_name: str,
-    s3_prefix: str = "",
-) -> bool:
-    if not local_path.is_file():
-        logger.error("File to upload does not exist: %s", local_path)
-        return False
-    if not s3_bucket_name:
-        logger.error("S3 bucket name is required for upload.")
-        return False
-    prefix = s3_prefix.strip("/")
-    s3_key = f"{prefix}/{local_path.name}" if prefix else local_path.name
-    s3_client = boto_session.client("s3")
-    try:
-        s3_client.upload_file(str(local_path), s3_bucket_name, s3_key)
-        logger.info(
-            "Successfully uploaded '%s' to 's3://%s/%s'",
-            local_path.name,
-            s3_bucket_name,
-            s3_key,
-        )
-        return True
-    except (ClientError, BotoCoreError) as e:
-        logger.error("Failed to upload to S3: %s", e)
-        return False
-
-
 def _is_transient_poll_error(error: ClientError | BotoCoreError) -> bool:
     """Whether a failed ``describe_jobs`` call is worth repeating.
 
@@ -433,24 +313,87 @@ class S3ObjectStore:
     """``ObjectStore`` on one S3 bucket."""
 
     def __init__(self, boto_session: boto3.Session, bucket_name: str) -> None:
-        self.boto_session = boto_session
+        self.client = boto_session.client("s3")
         self.bucket_name = bucket_name
+        # The version of each JSON object this run last saw ("" if it was absent).
+        self._etags: dict[str, str] = {}
+
+    def _uri(self, key: str) -> str:
+        return f"s3://{self.bucket_name}/{key}"
+
+    def _get(self, key: str) -> bytes | None:
+        """The object's bytes, or None if it is absent or unreadable."""
+        try:
+            response = self.client.get_object(Bucket=self.bucket_name, Key=key)
+            body = response["Body"].read()
+        except (ClientError, BotoCoreError) as e:
+            if _error_code(e) in ("NoSuchKey", "404"):
+                self._etags[key] = ""
+                logger.info("No object at '%s'.", self._uri(key))
+            else:
+                logger.error("Failed to read '%s': %s", self._uri(key), e)
+            return None
+        self._etags[key] = response.get("ETag", "")
+        return body
+
+    def _put(self, key: str, body: bytes, content_type: str, **condition: Any) -> bool:
+        try:
+            response = self.client.put_object(
+                Bucket=self.bucket_name,
+                Key=key,
+                Body=body,
+                ContentType=content_type,
+                **condition,
+            )
+        except (ClientError, BotoCoreError) as e:
+            # 412: the condition does not hold. 409: a write to the key is under way.
+            if _error_code(e) in ("PreconditionFailed", "ConditionalRequestConflict"):
+                raise ObjectChanged(self._uri(key)) from e
+            logger.error("Failed to write '%s': %s", self._uri(key), e)
+            return False
+        self._etags[key] = response.get("ETag", "")
+        return True
 
     def download(self, key: str, local_path: Path) -> bool:
-        return check_and_download_from_s3(
-            self.boto_session, self.bucket_name, key, local_path
-        )
+        if (body := self._get(key)) is None:
+            return False
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        local_path.write_bytes(body)
+        logger.info("Downloaded '%s' to '%s'", self._uri(key), local_path)
+        return True
 
     def read_json(self, key: str) -> dict[str, Any] | None:
-        return read_s3_json(self.boto_session, self.bucket_name, key)
+        if (body := self._get(key)) is None:
+            return None
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except ValueError as e:
+            logger.error("Object '%s' is not readable JSON: %s", self._uri(key), e)
+            return None
+        if not isinstance(payload, dict):
+            logger.error("Object '%s' is JSON but not an object.", self._uri(key))
+            return None
+        return payload
 
     def write_json(self, key: str, payload: dict[str, Any]) -> bool:
-        return write_s3_json(self.boto_session, self.bucket_name, key, payload)
+        condition: dict[str, str] = {}
+        if (seen := self._etags.get(key)) is not None:
+            condition = {"IfMatch": seen} if seen else {"IfNoneMatch": "*"}
+        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        return self._put(key, body, "application/json", **condition)
 
-    def upload(self, local_path: Path, prefix: str = "") -> bool:
-        return upload_to_s3(
-            self.boto_session, local_path, self.bucket_name, s3_prefix=prefix
-        )
+    def upload(self, local_path: Path, prefix: str = "", *, new: bool = False) -> bool:
+        key = f"{prefix.strip('/')}/{local_path.name}".lstrip("/")
+        condition = {"IfNoneMatch": "*"} if new else {}
+        kind = mimetypes.guess_type(local_path.name)[0] or "application/octet-stream"
+        if not self._put(key, local_path.read_bytes(), kind, **condition):
+            return False
+        logger.info("Uploaded '%s' to '%s'", local_path.name, self._uri(key))
+        return True
+
+
+def _error_code(error: ClientError | BotoCoreError) -> str:
+    return error.response["Error"]["Code"] if isinstance(error, ClientError) else ""
 
 
 class SesMailer:

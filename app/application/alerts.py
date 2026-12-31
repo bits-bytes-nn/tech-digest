@@ -44,22 +44,27 @@ def _publish_alarm(
         logger.error("Could not publish the '%s %s' alert: %s", event, status, e)
 
 
-def maybe_send_partial_delivery_alert(
+def maybe_send_delivery_alert(
     alarms: AlarmPublisher,
     project: str,
-    success_count: int,
-    total_recipients: int,
-    failed_recipients: list[str],
+    outcome: DeliveryOutcome,
     crawl_report: CrawlReport | None = None,
 ) -> None:
-    """Alert when delivery completed but some recipients failed. A fully
-    successful run is not alarm-worthy, so nothing is sent in that case."""
-    if not failed_recipients:
+    """Alert when some reader did not get the issue, or a rerun would send it to
+    readers who did. A fully successful run is not alarm-worthy."""
+    if not (outcome.failed or outcome.invalid or outcome.unrecorded):
         return
-    fields = {
-        "Delivered": f"{success_count}/{total_recipients}",
-        "Failed recipients": ", ".join(failed_recipients),
-    }
+    fields = {"Delivered": f"{outcome.succeeded}/{outcome.attempted}"}
+    if outcome.failed:
+        fields["Failed recipients"] = ", ".join(outcome.failed)
+    if outcome.invalid:
+        fields["Invalid lines"] = (
+            f"{outcome.invalid} in the recipients file hold no address and were skipped"
+        )
+    if outcome.unrecorded:
+        fields["Ledger"] = (
+            "could not be written; do NOT rerun this issue, it would go out again"
+        )
     if crawl_report is not None:
         fields["Crawl health"] = crawl_report.summary_line()
     _publish_alarm(
@@ -143,7 +148,7 @@ def send_empty_digest_alert(
 def send_no_recipients_alert(
     alarms: AlarmPublisher,
     config: Config,
-    crawl_report: CrawlReport,
+    crawl_report: CrawlReport | None,
     outcome: DeliveryOutcome,
 ) -> None:
     """Alert when a built issue had nobody to send to.
@@ -168,7 +173,8 @@ def send_no_recipients_alert(
         fields["Suppressed by SES"] = (
             f"{outcome.suppressed} (bounced or complained; remove them from the list)"
         )
-    fields["Crawl health"] = crawl_report.summary_line()
+    if crawl_report is not None:
+        fields["Crawl health"] = crawl_report.summary_line()
     _publish_alarm(
         alarms,
         project=config.resources.project_name,

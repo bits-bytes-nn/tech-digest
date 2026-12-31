@@ -12,6 +12,7 @@ from typing import Final
 
 from bs4 import BeautifulSoup
 
+from app.application.delivery import TEST_RUN_PREFIX
 from app.application.greet import Greeter
 from app.application.ports import (
     ChatModelProvider,
@@ -97,10 +98,14 @@ def process_posts_and_create_newsletter(
     models: Callable[[], ChatModelProvider],
     make_builder: Callable[[Path, Path], NewsletterBuilderPort],
     root_dir: Path,
-    archive_suffix: str = "",
+    test_run: bool = False,
 ) -> Path:
-    """Build the issue and archive it in the store, under ``archive_suffix`` if
-    given (see ``delivery.archive_suffix``)."""
+    """Build the issue and store it: once and for all, or, for a test send, under
+    ``tests/``, where it cannot be taken for the issue.
+
+    Raises:
+        ObjectChanged: Another run stored this issue first; that one is the issue.
+    """
     _title_case_titles(posts, config, models)
     inputs_dir = _prepare_and_save_posts(posts, date_suffix, root_dir)
     first_section_intro = _generate_greeting(
@@ -116,23 +121,17 @@ def process_posts_and_create_newsletter(
         first_section_intro,
         config,
     )
-    suffix = f"/{archive_suffix}" if archive_suffix else ""
-    _upload_files(
+    suffix = f"/{TEST_RUN_PREFIX}" if test_run else ""
+    prefix = (config.resources.s3_prefix or "").strip("/")
+    store.upload(
         newsletter_path,
-        f"{S3Paths.NEWSLETTERS.value}{suffix}",
-        config,
-        store,
+        prefix=f"{prefix}/{S3Paths.NEWSLETTERS.value}{suffix}",
+        new=not test_run,
     )
-    if article_filenames:
-        article_paths = [
-            outputs_dir / LocalPaths.ARTICLES_DIR.value / filename
-            for filename in article_filenames
-        ]
-        _upload_files(
-            article_paths,
-            f"{S3Paths.ARTICLES.value}{suffix}",
-            config,
-            store,
+    for name in article_filenames:
+        store.upload(
+            outputs_dir / LocalPaths.ARTICLES_DIR.value / name,
+            prefix=f"{prefix}/{S3Paths.ARTICLES.value}{suffix}",
         )
     return newsletter_path
 
@@ -297,22 +296,3 @@ def _build_newsletter(
     newsletter_path, article_filenames = builder.build(build_config)
     logger.info("Newsletter created: '%s'", newsletter_path)
     return newsletter_path, article_filenames
-
-
-def _upload_files(
-    local_paths: Path | list[Path],
-    s3_prefix: str,
-    config: Config,
-    store: ObjectStore,
-) -> None:
-    s3_destination = (
-        f"{config.resources.s3_prefix}/{s3_prefix}"
-        if config.resources.s3_prefix
-        else s3_prefix
-    )
-    paths_to_upload = [local_paths] if isinstance(local_paths, Path) else local_paths
-    for path in paths_to_upload:
-        if path.exists():
-            store.upload(path, prefix=s3_destination)
-        else:
-            logger.warning("File not found, skipping upload: '%s'", path)

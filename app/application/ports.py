@@ -41,10 +41,18 @@ class ObjectStore(Protocol):
         """The JSON object at ``key``, or None if it is absent or unreadable."""
 
     def write_json(self, key: str, payload: dict[str, Any]) -> bool:
-        """Write ``payload`` to ``key``, replacing what is there."""
+        """Write ``payload`` to ``key``.
 
-    def upload(self, local_path: Path, prefix: str = "") -> bool:
-        """Store ``local_path`` under ``prefix``, keeping its file name."""
+        Raises:
+            ObjectChanged: Someone else wrote ``key`` since this store read it.
+        """
+
+    def upload(self, local_path: Path, prefix: str = "", *, new: bool = False) -> bool:
+        """Store ``local_path`` under ``prefix``, keeping its file name.
+
+        Raises:
+            ObjectChanged: ``new`` was asked for and the object already exists.
+        """
 
 
 class Mailer(Protocol):

@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
 
@@ -147,21 +148,45 @@ def a_failed_summary_is_replaced_by_the_next_post() -> None:
     assert _alert_names(world) == ["[tech-digest] Model Failures — WARN"]
 
 
-def a_rerun_serves_only_the_readers_still_owed() -> None:
-    with World(_articles(), READERS, rejected={READERS[1]}) as world:
+def a_rerun_sends_the_same_issue_to_the_readers_still_owed() -> None:
+    readers = [*READERS, "three@example.com", "four@example.com"]
+    with World(_articles(), readers, rejected={READERS[1]}) as world:
         code, log = _run(world)
         assert code == 0, log[-3000:]
-        assert [to for to, _ in world.mails] == [READERS[0]]
+        assert [to for to, _ in world.mails] == [readers[0], *readers[2:]]
         assert _alert_names(world) == ["[tech-digest] Newsletter Delivery — ALERT"]
         delivered = world.objects[ARCHIVE]
         world.rejected.clear()
-        world.failing_summaries.add("alpha")  # the rebuild differs from the first copy
+        world.failing_summaries.add("alpha")  # a rebuild would differ
+        world.model_calls = 0
+        for _ in range(2):  # the second rerun has nobody left
+            code, log = _run(world)
+            assert code == 0, log[-3000:]
+    assert sorted(to for to, _ in world.mails) == sorted(readers), "each reader once"
+    assert world.model_calls == 0, "the issue was already paid for"
+    assert world.objects[ARCHIVE] == delivered
+    bodies = {_parts(raw)[1]["text/html"] for _, raw in world.mails}
+    assert bodies == {delivered.decode()}, "every reader gets the same issue"
+
+
+def two_runs_at_once_do_not_mail_the_list_twice() -> None:
+    readers = [f"reader{i}@example.com" for i in range(6)]
+    with World(_articles(), readers) as world, ThreadPoolExecutor(2) as pool:
+        codes = sorted(code for code, _ in pool.map(lambda _: _run(world), range(2)))
+    sent = [to for to, _ in world.mails]
+    assert set(sent) == set(readers)
+    # The run that loses the ledger stops; a mail it had in flight may repeat once.
+    assert codes == [0, 1] and len(sent) <= len(readers) + 1, (codes, sent)
+    assert _alert_names(world) == ["[tech-digest] Newsletter Delivery — FAILED"]
+    assert len({_parts(raw)[1]["text/html"] for _, raw in world.mails}) == 1
+
+
+def a_broken_line_in_the_list_is_reported() -> None:
+    with World(_articles(), [READERS[0], "two@example", READERS[1]]) as world:
         code, log = _run(world)
-    assert code == 0, log[-3000:]
-    assert [to for to, _ in world.mails] == READERS, "nobody twice, nobody left out"
-    assert world.objects[ARCHIVE] == delivered, "the archive is what was read first"
-    rebuilt = f"{PREFIX}/newsletters/retries/"
-    assert any(key.startswith(rebuilt) for key in world.objects)
+    assert code == 0 and [to for to, _ in world.mails] == READERS, log[-3000:]
+    assert _alert_names(world) == ["[tech-digest] Newsletter Delivery — ALERT"]
+    assert "1 in the recipients file" in world.alerts[0][1]
 
 
 def a_week_without_posts_is_reported() -> None:
@@ -184,7 +209,9 @@ SCENARIOS = (
     the_issue_reaches_every_reader,
     a_dead_source_costs_its_posts_and_not_the_issue,
     a_failed_summary_is_replaced_by_the_next_post,
-    a_rerun_serves_only_the_readers_still_owed,
+    a_rerun_sends_the_same_issue_to_the_readers_still_owed,
+    two_runs_at_once_do_not_mail_the_list_twice,
+    a_broken_line_in_the_list_is_reported,
     a_week_without_posts_is_reported,
     a_test_send_leaves_no_trace_on_the_issue,
 )

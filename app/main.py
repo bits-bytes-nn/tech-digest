@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -29,14 +30,18 @@ from app.adapters.http import probe_email_image
 from app.adapters.rendering import NewsletterBuilder
 from app.application.alerts import (
     maybe_send_clipped_newsletter_alert,
+    maybe_send_delivery_alert,
     maybe_send_model_failure_alert,
-    maybe_send_partial_delivery_alert,
     send_crawl_health_alert,
     send_empty_digest_alert,
     send_failure_notification,
     send_no_recipients_alert,
 )
-from app.application.delivery import archive_suffix, process_newsletter_emails
+from app.application.delivery import (
+    DeliveryOutcome,
+    process_newsletter_emails,
+    stored_issue,
+)
 from app.application.pipeline import (
     fetch_and_filter_posts,
     log_run_summary,
@@ -50,6 +55,9 @@ from app.domain.constants import (
     LocalPaths,
     SSMParams,
 )
+from app.domain.crawl import CrawlReport
+from app.domain.errors import ObjectChanged
+from app.domain.post import issue_date
 from app.domain.text import mask_emails
 from app.logger import is_running_in_aws
 from app.paths import APP_DIR, REPO_ROOT
@@ -112,22 +120,6 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
             RUN_STARTED_LOG_MARKER if recipients is None else "Test run started",
             end_date_str or "default",
         )
-        posts, date_suffix, filtered_out_posts, crawl_report = fetch_and_filter_posts(
-            config,
-            PostCollector.from_urls,
-            models,
-            probe_email_image,
-            end_date_str=end_date_str,
-        )
-        log_run_summary(
-            crawl_report,
-            posts,
-            filtered_out_posts,
-            build={
-                var.value: os.environ.get(var.value, "")
-                for var in (EnvVars.BUILD_COMMIT, EnvVars.BUILD_CONFIG_SHA256)
-            },
-        )
         topic_arn = os.environ.get(EnvVars.TOPIC_ARN.value)
         # Alarms are published from AWS only, and only to a configured topic.
         alarms = (
@@ -135,48 +127,22 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
             if is_running_in_aws() and topic_arn
             else None
         )
-        if alarms and crawl_report.unhealthy:
-            send_crawl_health_alert(
-                alarms,
-                config.resources.project_name,
-                crawl_report,
-                config.scraping.expected_flaky_urls,
-            )
-        if not posts:
-            if alarms:
-                send_empty_digest_alert(
-                    alarms,
-                    config.resources.project_name,
-                    crawl_report,
-                    filtered_out_posts,
-                )
-            logger.info("No posts to process. Exiting gracefully.")
-            return {"statusCode": 200, "body": "No posts found to process."}
-        if alarms:
-            maybe_send_model_failure_alert(
-                alarms,
-                config.resources.project_name,
-                posts,
-                filtered_out_posts,
-            )
         store = S3ObjectStore(default_boto_session, config.resources.s3_bucket_name)
-        newsletter_path = process_posts_and_create_newsletter(
-            posts,
-            date_suffix,
-            config,
-            store,
-            models,
-            functools.partial(_newsletter_builder, config),
-            ROOT_DIR,
-            archive_suffix=archive_suffix(config, store, date_suffix, recipients),
+        date_suffix = issue_date(end_date_str).strftime("%Y-%m-%d")
+        crawl_report = None
+        newsletter_path = (
+            stored_issue(config, store, date_suffix, ROOT_DIR)
+            if recipients is None
+            else None
         )
-        if alarms:
-            maybe_send_clipped_newsletter_alert(
-                alarms,
-                config.resources.project_name,
-                newsletter_path,
-                len(posts),
+        if newsletter_path:
+            logger.info("The issue of %s is already built; sending it.", date_suffix)
+        else:
+            newsletter_path, crawl_report = _build_issue(
+                config, models, store, alarms, end_date_str, recipients is not None
             )
+        if not newsletter_path:
+            return {"statusCode": 200, "body": "No posts found to process."}
         if config.newsletter.send_emails:
             outcome = process_newsletter_emails(
                 newsletter_path,
@@ -187,34 +153,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
                 ROOT_DIR,
                 None if recipients is None else recipients.split(","),
             )
-            # Everyone was served earlier, apart from addresses SES suppresses.
-            retry_of_completed_send = (
-                outcome.skipped > 0
-                and outcome.skipped + outcome.suppressed == outcome.resolved
-            )
-            if retry_of_completed_send:
-                # Not a failure and not alarm-worthy: the ledger did its job.
-                logger.info(
-                    "All %d recipient(s) had already received this issue; "
-                    "nothing was sent. This run is a retry of a completed send.",
-                    outcome.skipped,
-                )
-            if alarms:
-                if not outcome.attempted and not retry_of_completed_send:
-                    # Nobody to send to: no recipient resolved, or every one not
-                    # already served is on the SES suppression list. The
-                    # partial-delivery alert below keys on FAILED sends and
-                    # neither case has any, so without this the issue is built,
-                    # uploaded and never sent while the run returns 200.
-                    send_no_recipients_alert(alarms, config, crawl_report, outcome)
-                maybe_send_partial_delivery_alert(
-                    alarms,
-                    config.resources.project_name,
-                    outcome.succeeded,
-                    outcome.attempted,
-                    outcome.failed,
-                    crawl_report,
-                )
+            _report_delivery(config, alarms, crawl_report, outcome)
         return {"statusCode": 200, "body": "Newsletter processed successfully"}
     except Exception as e:
         # An SES or S3 error message can carry a recipient's address.
@@ -234,6 +173,96 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, int | str]:
                 error,
             )
         return {"statusCode": 500, "body": f"An error occurred: {error}"}
+
+
+def _build_issue(
+    config: Config,
+    models: Callable[[], BedrockLanguageModelFactory],
+    store: S3ObjectStore,
+    alarms: SnsAlarmPublisher | None,
+    end_date_str: str | None,
+    test_run: bool,
+) -> tuple[Path | None, CrawlReport]:
+    """Crawl, write and store the issue; None if there is nothing to ship."""
+    project = config.resources.project_name
+    posts, date_suffix, filtered_out_posts, crawl_report = fetch_and_filter_posts(
+        config,
+        PostCollector.from_urls,
+        models,
+        probe_email_image,
+        end_date_str=end_date_str,
+    )
+    log_run_summary(
+        crawl_report,
+        posts,
+        filtered_out_posts,
+        build={
+            var.value: os.environ.get(var.value, "")
+            for var in (EnvVars.BUILD_COMMIT, EnvVars.BUILD_CONFIG_SHA256)
+        },
+    )
+    if alarms and crawl_report.unhealthy:
+        send_crawl_health_alert(
+            alarms, project, crawl_report, config.scraping.expected_flaky_urls
+        )
+    if not posts:
+        if alarms:
+            send_empty_digest_alert(alarms, project, crawl_report, filtered_out_posts)
+        logger.info("No posts to process. Exiting gracefully.")
+        return None, crawl_report
+    if alarms:
+        maybe_send_model_failure_alert(alarms, project, posts, filtered_out_posts)
+    try:
+        newsletter_path = process_posts_and_create_newsletter(
+            posts,
+            date_suffix,
+            config,
+            store,
+            models,
+            functools.partial(_newsletter_builder, config),
+            ROOT_DIR,
+            test_run=test_run,
+        )
+    except ObjectChanged:
+        logger.warning("Another run stored this issue first; sending that one.")
+        stored = stored_issue(config, store, date_suffix, ROOT_DIR)
+        if stored is None:
+            raise
+        newsletter_path = stored
+    if alarms:
+        maybe_send_clipped_newsletter_alert(
+            alarms, project, newsletter_path, len(posts)
+        )
+    return newsletter_path, crawl_report
+
+
+def _report_delivery(
+    config: Config,
+    alarms: SnsAlarmPublisher | None,
+    crawl_report: CrawlReport | None,
+    outcome: DeliveryOutcome,
+) -> None:
+    # Everyone was served earlier, apart from addresses SES suppresses.
+    complete = (
+        outcome.skipped > 0 and outcome.skipped + outcome.suppressed == outcome.resolved
+    )
+    if complete:
+        # Not a failure and not alarm-worthy: the ledger did its job.
+        logger.info(
+            "All %d recipient(s) had already received this issue; nothing was sent.",
+            outcome.skipped,
+        )
+    if not alarms:
+        return
+    if not outcome.attempted and not complete:
+        # Nobody to send to: no recipient resolved, or every one not already served
+        # is on the SES suppression list. The delivery alert keys on failed sends
+        # and there are none, so without this the issue is built and never sent
+        # while the run returns 200.
+        send_no_recipients_alert(alarms, config, crawl_report, outcome)
+    maybe_send_delivery_alert(
+        alarms, config.resources.project_name, outcome, crawl_report
+    )
 
 
 def _newsletter_builder(

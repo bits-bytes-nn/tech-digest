@@ -25,6 +25,7 @@ from app.domain.newsletter import (
     Section,
     collapse_html_whitespace,
     estimate_reading_minutes,
+    issue_filename,
 )
 from app.domain.post import relevance_key
 
@@ -336,19 +337,10 @@ class NewsletterBuilder:
         content: str,
         basename: str,
         config: BuildConfiguration,
-        index: int | None = None,
+        index: int = 0,
     ) -> Path:
-        filename = self._generate_filename(basename, config, index)
+        filename = issue_filename(basename, config.stage, config.date_suffix, index)
         save_dir = self.articles_dir if basename == "article" else self.outputs_dir
         output_path = save_dir / filename
         output_path.write_text(content, "utf-8")
         return output_path
-
-    @staticmethod
-    def _generate_filename(
-        basename: str, config: BuildConfiguration, index: int | None = None
-    ) -> str:
-        parts = [basename, config.stage, config.date_suffix, ISSUE_LANGUAGE]
-        if index is not None:
-            parts.append(f"a{str(index).zfill(2)}")
-        return "-".join(parts) + ".html"

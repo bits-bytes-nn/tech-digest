@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+import pytest
 from botocore.exceptions import ClientError
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
@@ -177,24 +178,9 @@ class _FakeCollector:
         return [a.post() for a in ARTICLES]
 
 
-def _missing(operation: str) -> ClientError:
-    return ClientError({"Error": {"Code": "404"}}, operation)
-
-
 class _FakeS3:
     def __init__(self, objects: dict[str, bytes]):
         self.objects = objects
-
-    def head_object(self, Bucket, Key):
-        if Key not in self.objects:
-            raise _missing("HeadObject")
-        return {}
-
-    def download_file(self, bucket, key, path):
-        Path(path).write_bytes(self.objects[key])
-
-    def upload_file(self, path, bucket, key):
-        self.objects[key] = Path(path).read_bytes()
 
     def get_object(self, Bucket, Key):
         if Key not in self.objects:
@@ -355,15 +341,15 @@ def test_the_delivered_issue_matches_its_snapshot(monkeypatch, tmp_path):
 
 def test_a_retry_after_a_partial_send_serves_only_the_rest(monkeypatch, tmp_path):
     """A Batch retry of a run that reached reader.one before dying: one message,
-    to reader.two, and the rebuild archived beside (not over) the delivered copy."""
+    to reader.two, with the very issue reader.one got, and no model called."""
     ledger_key = f"tech-digest/deliveries/delivered-dev-{END_DATE}-ko.json"
     canonical_key = f"tech-digest/newsletters/newsletter-dev-{END_DATE}-ko.html"
     delivered_copy = b"<html>the issue reader.one received</html>"
-    monkeypatch.setenv("AWS_BATCH_JOB_ATTEMPT", "2")
 
     run = _run_issue(
         monkeypatch,
         tmp_path,
+        get_model=lambda *a, **k: pytest.fail("the issue is already written"),
         seed={
             ledger_key: json.dumps(
                 {"stage": "dev", "delivered": [RECIPIENTS[0]]}
@@ -375,8 +361,7 @@ def test_a_retry_after_a_partial_send_serves_only_the_rest(monkeypatch, tmp_path
     assert [m["destinations"] for m in run["messages"]] == [[RECIPIENTS[1]]]
     assert run["messages"][0]["headers"]["To"] == RECIPIENTS[1]
     assert run["ledgers"] == {ledger_key: {"stage": "dev", "delivered": RECIPIENTS}}
-    retry_key = f"tech-digest/newsletters/retries/2/newsletter-dev-{END_DATE}-ko.html"
-    assert retry_key in run["s3_keys"]
+    assert run["messages"][0]["html"] == delivered_copy.decode()
     assert run["objects"][canonical_key] == delivered_copy
 
 

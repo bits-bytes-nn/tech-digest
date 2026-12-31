@@ -3,6 +3,9 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-31: a rerun sends the issue that was already built to the readers still owed, instead of writing a
+  new one; it no longer drops served readers from the ledger, and two runs of one issue cannot both mail
+  the list. Unusable lines in the recipients file and a ledger that could not be written are reported.
 - 2026-12-31: end-to-end tests run the real entry point against local blogs and AWS, in the working tree and
   inside the shipped image.
 - 2026-12-28: the second pass over a summary checks it against its source instead of a style list. It was
