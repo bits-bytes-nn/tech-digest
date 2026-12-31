@@ -3,6 +3,8 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2026-12-31: end-to-end tests run the real entry point against local blogs and AWS, in the working tree and
+  inside the shipped image.
 - 2026-12-28: the second pass over a summary checks it against its source instead of a style list. It was
   preferred over the unchecked draft on 16 of 23 articles and never lost; the style pass won 2.
 - 2026-12-28: summaries have a 6,000-character limit and no minimum. `scripts/compare_summaries.py`

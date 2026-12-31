@@ -1,0 +1,195 @@
+"""What must hold for readers and the operator, checked on the real entry point.
+
+Each scenario starts ``app.main`` in its own process against ``World`` and looks only at
+what leaves it: mails, stored objects, alerts, the log and the exit code. Plain functions
+with asserts, so pytest runs them locally and ``python scenarios.py`` runs them inside the
+container image (see the Docker job in ci.yml).
+"""
+
+from __future__ import annotations
+
+import base64
+import email
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from email.message import Message
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from world import BUCKET, MODELS, PREFIX, Article, World  # noqa: E402
+
+DATE = "2026-10-31"
+READERS = ["one@example.com", "two@example.com"]
+LEDGER = f"{PREFIX}/deliveries/delivered-dev-{DATE}-ko.json"
+ARCHIVE = f"{PREFIX}/newsletters/newsletter-dev-{DATE}-ko.html"
+
+
+def _articles() -> list[Article]:
+    return [
+        Article("alpha", "Alpha Launch", 0.95, "2026-10-28T09:00:00+00:00"),
+        Article("beta", "Beta Launch", 0.90, "2026-10-27T09:00:00+00:00"),
+        Article("gamma", "Gamma Guide", 0.85, "2026-10-26T09:00:00+00:00"),
+        Article("delta", "Delta Guide", 0.75, "2026-10-25T09:00:00+00:00"),
+        Article("noise", "Company Picnic", 0.05, "2026-10-29T09:00:00+00:00"),
+        Article("late", "Next Week", 0.95, "2026-10-31T09:00:00+00:00"),
+        Article("early", "Last Week", 0.95, "2026-10-20T09:00:00+00:00"),
+    ]
+
+
+def _run(
+    world: World, *args: str, feeds: tuple[str, ...] = ("/feed",)
+) -> tuple[int, str]:
+    config = {
+        "resources": {
+            "project_name": "tech-digest",
+            "stage": "dev",
+            "default_region_name": "ap-northeast-2",
+            "bedrock_region_name": "us-west-2",
+            "s3_bucket_name": BUCKET,
+            "s3_prefix": PREFIX,
+        },
+        "scraping": {"rss_urls": [world.url + f for f in feeds]},
+        "summarization": {
+            "filtering_criteria": "amazon",
+            "filtering_model_id": MODELS[0],
+            "summarization_model_id": MODELS[1],
+            "greeting_model_id": MODELS[2],
+            "min_score": 0.7,
+            "max_posts": 3,
+            "review_summaries": True,
+        },
+        "newsletter": {"sender": "digest@example.com", "send_emails": True},
+    }
+    with tempfile.TemporaryDirectory() as root:
+        path = Path(root) / "config.yaml"
+        path.write_text(json.dumps(config), encoding="utf-8")  # JSON is YAML
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")} | {
+            "E2E_CONFIG": str(path),
+            "E2E_ROOT": root,
+            "PYTHONPATH": os.environ.get("E2E_APP_ROOT", str(HERE.parent.parent)),
+            "AWS_ENDPOINT_URL": world.url,
+            "AWS_ACCESS_KEY_ID": "test",
+            "AWS_SECRET_ACCESS_KEY": "test",
+            "AWS_BATCH_JOB_ID": "e2e",
+            "AWS_REQUEST_CHECKSUM_CALCULATION": "when_required",
+            "TOPIC_ARN": "arn:aws:sns:ap-northeast-2:123456789012:alerts",
+            "LOG_TO_FILE": "false",
+        }
+        done = subprocess.run(
+            [sys.executable, str(HERE / "launch.py"), "--end-date", DATE, *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    log = done.stdout + done.stderr
+    assert not world.unexpected, (world.unexpected, log[-3000:])
+    return done.returncode, log
+
+
+def _parts(raw: str) -> tuple[Message, dict[str, str]]:
+    message = email.message_from_bytes(base64.b64decode(raw))
+    bodies = {
+        p.get_content_type(): p.get_payload(decode=True).decode()
+        for p in message.walk()
+        if not p.is_multipart()
+    }
+    return message, bodies
+
+
+def _alert_names(world: World) -> list[str]:
+    return [subject for subject, _ in world.alerts]
+
+
+def the_issue_reaches_every_reader() -> None:
+    with World(_articles(), READERS) as world:
+        code, log = _run(world)
+    assert code == 0, log[-3000:]
+    assert [to for to, _ in world.mails] == READERS
+    message, bodies = _parts(world.mails[0][1])
+    assert message["To"] == READERS[0], "readers must not see each other"
+    html, text = bodies["text/html"], bodies["text/plain"]
+    # The three best posts of the window in order; the off-topic one and the other weeks' not.
+    assert (
+        html.index("Alpha Launch")
+        < html.index("Beta Launch")
+        < html.index("Gamma Guide")
+    )
+    assert not any(
+        t in html for t in ("Delta Guide", "Company Picnic", "Next Week", "Last Week")
+    )
+    assert html.count("<figcaption>") == 3 and "/img/alpha.png" in html
+    assert "run --alpha" in html and "run --alpha" in text
+    assert world.objects[ARCHIVE].decode() == html, "the archive is what readers got"
+    assert json.loads(world.objects[LEDGER])["delivered"] == READERS
+    assert "RUN_STARTED" in log and not world.alerts, world.alerts
+
+
+def a_dead_source_costs_its_posts_and_not_the_issue() -> None:
+    with World(_articles(), READERS, broken_feeds={"/dead"}) as world:
+        code, log = _run(world, feeds=("/feed", "/dead"))
+    assert code == 0 and len(world.mails) == 2, log[-3000:]
+    assert _alert_names(world) == ["[tech-digest] Crawl Health — ALERT"]
+    assert "/dead" in world.alerts[0][1]
+
+
+def a_failed_summary_is_replaced_by_the_next_post() -> None:
+    with World(_articles(), READERS, failing_summaries={"alpha"}) as world:
+        code, log = _run(world)
+    assert code == 0 and len(world.mails) == 2, log[-3000:]
+    html = _parts(world.mails[0][1])[1]["text/html"]
+    assert "Alpha Launch" not in html and "Delta Guide" in html
+    assert _alert_names(world) == ["[tech-digest] Model Failures — WARN"]
+
+
+def a_rerun_serves_only_the_readers_still_owed() -> None:
+    with World(_articles(), READERS, rejected={READERS[1]}) as world:
+        code, log = _run(world)
+        assert code == 0, log[-3000:]
+        assert [to for to, _ in world.mails] == [READERS[0]]
+        assert _alert_names(world) == ["[tech-digest] Newsletter Delivery — ALERT"]
+        delivered = world.objects[ARCHIVE]
+        world.rejected.clear()
+        world.failing_summaries.add("alpha")  # the rebuild differs from the first copy
+        code, log = _run(world)
+    assert code == 0, log[-3000:]
+    assert [to for to, _ in world.mails] == READERS, "nobody twice, nobody left out"
+    assert world.objects[ARCHIVE] == delivered, "the archive is what was read first"
+    rebuilt = f"{PREFIX}/newsletters/retries/"
+    assert any(key.startswith(rebuilt) for key in world.objects)
+
+
+def a_week_without_posts_is_reported() -> None:
+    with World(_articles(), READERS) as world:
+        code, log = _run(world, feeds=("/quiet",))
+    assert code == 0 and not world.mails, log[-3000:]
+    assert _alert_names(world) == ["[tech-digest] Empty Digest — ALERT"]
+
+
+def a_test_send_leaves_no_trace_on_the_issue() -> None:
+    with World(_articles(), READERS) as world:
+        code, log = _run(world, "--recipients", "me@example.com")
+    assert code == 0, log[-3000:]
+    assert [to for to, _ in world.mails] == ["me@example.com"]
+    assert LEDGER not in world.objects and ARCHIVE not in world.objects
+    assert "RUN_STARTED" not in log
+
+
+SCENARIOS = (
+    the_issue_reaches_every_reader,
+    a_dead_source_costs_its_posts_and_not_the_issue,
+    a_failed_summary_is_replaced_by_the_next_post,
+    a_rerun_serves_only_the_readers_still_owed,
+    a_week_without_posts_is_reported,
+    a_test_send_leaves_no_trace_on_the_issue,
+)
+
+if __name__ == "__main__":
+    for scenario in SCENARIOS:
+        scenario()
+        print(f"ok  {scenario.__name__}")

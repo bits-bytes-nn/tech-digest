@@ -228,6 +228,14 @@ jobs:
           -c "import app.main, app.run_batch; import shutil, os;
           assert shutil.which(os.environ['CHROME_BINARY']), 'no Chrome'"
 
+      - name: Deliver issues end to end inside the image
+        # The scenarios of tests/e2e on the artifact that ships: its Python, its
+        # locked packages and its entry point, against blogs and AWS on loopback.
+        run: >-
+          docker run --rm --network none
+          -v "$PWD/tests/e2e:/e2e:ro" -e E2E_APP_ROOT=/srv
+          --entrypoint python3 tech-digest-batch:ci -B /e2e/scenarios.py
+
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest
