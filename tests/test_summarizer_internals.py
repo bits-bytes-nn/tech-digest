@@ -751,61 +751,6 @@ class TestFilterInputIsProseNotMarkup:
         sent = self._captured_summary_input(s, _post("a", content=html))
         assert "cdn.example.com/real-figure.png" in sent
 
-    def test_flag_restores_raw_html_for_summarization(self):
-        s = _summarizer(min_score=0.0, summarize_on_cleaned_html=False)
-        html = "<nav>Home</nav><p>Body</p>"
-        assert self._captured_summary_input(s, _post("a", content=html)) == html
-
-    def test_flag_restores_raw_html_for_filtering(self):
-        s = _summarizer(min_score=0.0, filter_on_visible_text=False)
-        html = "<p>Prose</p>"
-        captured = self._captured_inputs(s, [_post("a", content=html)])
-        assert captured[0]["post"] == html
-
-
-class TestFilterThinkingWarning:
-    """The thinking warning must not claim temperature=1.0 sampling on a model
-    that takes no temperature at all — those are non-deterministic regardless."""
-
-    @staticmethod
-    def _build_filter(model_id, caplog, propagating_logger):
-        from langchain_core.runnables import RunnableLambda
-
-        from app.adapters.bedrock import BedrockLanguageModelFactory
-
-        s = _summarizer(filtering_model_id=model_id, filtering_enable_thinking=True)
-        factory = BedrockLanguageModelFactory.__new__(BedrockLanguageModelFactory)
-        factory.get_model = lambda **kwargs: RunnableLambda(lambda x: x)
-        s.llm_factory = factory
-        with caplog.at_level("WARNING"):
-            s._create_filter(model_id, use_thinking=True)
-        messages = [r.getMessage() for r in caplog.records]
-        assert messages, "no warning logged"
-        return messages
-
-    def test_sampling_model_names_temperature(self, caplog, propagating_logger):
-        messages = self._build_filter(
-            LanguageModelId.CLAUDE_V4_6_SONNET, caplog, propagating_logger
-        )
-        assert any("temperature=1.0" in m for m in messages)
-
-    @pytest.mark.parametrize(
-        "model_id",
-        [
-            LanguageModelId.CLAUDE_V5_SONNET,
-            LanguageModelId.CLAUDE_V5_5_SONNET,
-            LanguageModelId.CLAUDE_V5_5_OPUS,
-            LanguageModelId.CLAUDE_V5_5_HAIKU,
-            LanguageModelId.CLAUDE_V5_1_FABLE,
-        ],
-    )
-    def test_no_sampling_model_does_not_claim_temperature(
-        self, caplog, propagating_logger, model_id
-    ):
-        messages = self._build_filter(model_id, caplog, propagating_logger)
-        assert not any("temperature" in m for m in messages)
-        assert any("NOT deterministic" in m for m in messages)
-
 
 class TestUnusableSummariesDoNotShip:
     """The parser only checks that a <summary> tag exists; a refusal or an
@@ -952,7 +897,7 @@ class TestFailedSummariesAreReplaced:
         return posts
 
     def test_the_next_ranked_post_fills_the_slot(self, monkeypatch):
-        s = _summarizer(max_posts=3, summarize_on_cleaned_html=False)
+        s = _summarizer(max_posts=3)
         s.summarizer = self._Chain(failing={"p0"})
         monkeypatch.setattr(s, "_finalize_summary", lambda post, html: html)
         kept = s._summarize_lineup(self._ranked(6))
@@ -961,7 +906,7 @@ class TestFailedSummariesAreReplaced:
         assert s.summarizer.calls == ["p0", "p1", "p2", "p3"]
 
     def test_backfill_is_bounded_when_summaries_keep_failing(self, monkeypatch):
-        s = _summarizer(max_posts=2, summarize_on_cleaned_html=False)
+        s = _summarizer(max_posts=2)
         s.summarizer = self._Chain(failing={f"p{i}" for i in range(10)})
         monkeypatch.setattr(s, "_finalize_summary", lambda post, html: html)
         assert s._summarize_lineup(self._ranked(10)) == []
@@ -1211,12 +1156,12 @@ class TestShortenerModel:
 
         factory.get_model = get_model
         s.llm_factory = factory
-        model = s.settings.summarization_model_id
-        s._create_summarizer(model, model, use_thinking=True)
+        s._create_summarizer()
         by_stage = {kwargs["stage"]: kwargs for kwargs in requested}
         assert by_stage["summarization"]["enable_thinking"] is True
-        assert by_stage["summary-shortening"]["enable_thinking"] is False
-        assert by_stage["summary-shortening"]["model_id"] == model
+        shortening = by_stage["summary-shortening"]
+        assert not shortening.get("enable_thinking")
+        assert shortening["model_id"] == s.settings.summarization_model_id
 
 
 class TestImpactTieBreak:

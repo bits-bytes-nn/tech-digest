@@ -225,33 +225,27 @@ class TestArnRequiresProvider:
     broken the next scheduled run rather than any test or synth.
     """
 
-    def _factory(self):
-        from app.adapters.bedrock import BedrockLanguageModelFactory
+    @pytest.mark.parametrize(
+        ("resolved", "provider"), [(APP_ARN, "anthropic"), (SYSTEM_PROFILE, None)]
+    )
+    def test_the_provider_is_named_only_for_an_arn(
+        self, monkeypatch, resolved, provider
+    ):
+        from app.adapters import bedrock
 
-        factory = BedrockLanguageModelFactory.__new__(BedrockLanguageModelFactory)
-        factory.region_name = "us-west-2"
-        factory._client = object()
+        built: dict = {}
+        monkeypatch.setattr(
+            bedrock, "ChatBedrockConverse", lambda **config: built.update(config)
+        )
+        monkeypatch.setattr(
+            BedrockCrossRegionModelHelper,
+            "get_cross_region_model_id",
+            classmethod(lambda *a: resolved),
+        )
+        factory = bedrock.BedrockLanguageModelFactory.__new__(
+            bedrock.BedrockLanguageModelFactory
+        )
+        factory.region_name, factory._client = "us-west-2", object()
         factory.boto_session = SimpleNamespace(profile_name=None)
-        return factory
-
-    def test_provider_supplied_for_an_arn_model_id(self):
-        from app.adapters.bedrock import _LANGUAGE_MODEL_INFO
-
-        config = self._factory()._build_model_config(
-            _LANGUAGE_MODEL_INFO[MODEL], APP_ARN, True, model_id=MODEL
-        )
-        assert config["provider"] == "anthropic"
-
-    def test_no_provider_needed_for_a_plain_model_id(self):
-        from app.adapters.bedrock import _LANGUAGE_MODEL_INFO
-
-        config = self._factory()._build_model_config(
-            _LANGUAGE_MODEL_INFO[MODEL], SYSTEM_PROFILE, True, model_id=MODEL
-        )
-        assert "provider" not in config
-
-    def test_provider_derived_from_the_catalog_id_not_hardcoded(self):
-        from app.adapters.bedrock import BedrockLanguageModelFactory
-
-        assert BedrockLanguageModelFactory._provider_of(MODEL) == "anthropic"
-        assert BedrockLanguageModelFactory._provider_of(None) == "anthropic"
+        factory.get_model(MODEL)
+        assert built.get("provider") == provider

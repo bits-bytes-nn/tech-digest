@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.adapters.bedrock import _LANGUAGE_MODEL_INFO
+from app.adapters.bedrock import MODEL_CONTRACTS
 from app.domain.constants import LanguageModelId
 
 _SCRIPT = (
@@ -47,6 +47,6 @@ def test_by_default_only_the_configured_models(script, config):
 
 def test_all_models_covers_the_registry_and_keeps_the_settings(script, config):
     models = script._models_to_profile(config, all_models=True)
-    assert set(models) == set(_LANGUAGE_MODEL_INFO)
+    assert set(models) == set(MODEL_CONTRACTS)
     assert models[LanguageModelId.GPT_6_2_SOL] == "summarization.filtering_model_id"
     assert models[LanguageModelId.GPT_6_ASTRA] == "registry"

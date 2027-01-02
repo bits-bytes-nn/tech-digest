@@ -22,7 +22,6 @@ scraping:
   min_content_length: 600
 
 summarization:
-  use_filtering: True
   filtering_criteria: all
   filtering_model_id: openai.gpt-6.2-sol
   summarization_model_id: anthropic.claude-sonnet-5-6

@@ -20,6 +20,7 @@ from app.application.llm_batching import (
 )
 from app.application.ports import ChatModelProvider, ImageProbe
 from app.application.prompts.prompts import (
+    BasePrompt,
     FilteringPrompt,
     SummarizationPrompt,
     SummaryLengthPrompt,
@@ -130,18 +131,8 @@ class Summarizer:
         self.image_probe = functools.cache(image_probe)
         self.filtered_out_posts: list[tuple[Post, str]] = []
         self.llm_factory = models
-        self.filter = self._create_filter(
-            settings.filtering_model_id,
-            settings.filtering_enable_thinking,
-            thinking_budget_tokens=settings.filtering_thinking_budget_tokens,
-        )
-        self.summarizer = self._create_summarizer(
-            settings.summarization_model_id,
-            settings.fixing_model_id,
-            settings.summarization_enable_thinking,
-            thinking_budget_tokens=settings.summarization_thinking_budget_tokens,
-            max_tokens=settings.summarization_max_tokens,
-        )
+        self.filter = self._create_filter()
+        self.summarizer = self._create_summarizer()
         self.ranker = (
             EditorialRanker(models, settings.filtering_model_id)
             if settings.editorial_ranking
@@ -154,158 +145,68 @@ class Summarizer:
     # quota, and filtering sends one call per collected post.
     FILTER_MAX_TOKENS: ClassVar[int] = 8192
 
-    def _create_filter(
-        self,
-        model_id: LanguageModelId,
-        use_thinking: bool = False,
-        thinking_budget_tokens: int | None = None,
-    ) -> Runnable:
-        model_info = self.llm_factory.get_model_info(model_id)
-        if not model_info:
-            raise ValueError(f"Invalid model ID: '{model_id}'")
-        if use_thinking and model_info.supports_thinking:
-            # Extended thinking forces temperature=1.0 (Anthropic API rule), so
-            # the 0.00-1.00 rubric scores become non-deterministic: the same
-            # post may fall either side of min_score across runs, making the
-            # score-ranked top-N cut unstable. Acceptable if you want deeper
-            # reasoning, but be aware inclusion is no longer reproducible.
-            # Models without sampling controls are non-deterministic with or
-            # without this switch (and Opus 5.5, the 5.6 models and Fable think either way), so
-            # the temperature claim would be false for them.
-            if model_info.supports_sampling_params:
-                logger.warning(
-                    "Filtering has thinking enabled: scores are sampled at "
-                    "temperature=1.0 and are NOT deterministic across runs."
-                )
-            else:
-                logger.warning(
-                    "Filtering has thinking enabled on a model without sampling "
-                    "controls: scores are NOT deterministic across runs."
-                )
-        filtering_llm = self.llm_factory.get_model(
-            model_id=model_id,
-            temperature=0.0,
-            stage="filtering",
-            max_tokens=self.FILTER_MAX_TOKENS,
-            enable_thinking=use_thinking,
-            thinking_budget_tokens=thinking_budget_tokens,
-            effort=self.settings.thinking_effort,
-        )
-        # The large, static filtering rubric is sent on every post — cache it as
-        # a system prefix so only the per-post content is billed at full rate.
-        # The cache marker differs by backend, so tell the prompt which one runs.
-        prompt = FilteringPrompt.for_criteria(
-            self.settings.filtering_criteria
-        ).get_prompt(
-            enable_prompt_cache=model_info.supports_prompt_caching,
-            use_converse=self.llm_factory.is_converse(filtering_llm),
-        )
+    def _create_filter(self) -> Runnable:
+        """The chain that scores one post. It does not ask for thinking: a score and a
+        reason need none, and it makes the scores no steadier."""
         return (
-            prompt
-            | filtering_llm
+            FilteringPrompt.for_criteria(self.settings.filtering_criteria).get_prompt()
+            | self.llm_factory.get_model(
+                model_id=self.settings.filtering_model_id,
+                temperature=0.0,
+                stage="filtering",
+                max_tokens=self.FILTER_MAX_TOKENS,
+                effort=self.settings.thinking_effort,
+            )
             | HTMLTagOutputParser(
                 tag_names=FilteringPrompt.output_variables,
                 text_tags=FilteringPrompt.output_variables,
             )
         )
 
-    def _cache_can_hit(self) -> bool:
-        """Whether caching the summarization prefix can ever pay for itself.
+    def _create_summarizer(self) -> Runnable:
+        """The writing chain. Also sets the shortening and source-check chains, which edit
+        a finished draft with the same model and no request for thinking."""
 
-        A cache entry is only written when a response completes, so every request
-        in a concurrent wave starts against a cold cache. The summarization batch
-        is bounded by ``max_posts`` and runs ``max_concurrency`` at a time, so when
-        the whole batch fits in one wave *every* call misses — and the digest is
-        weekly, far beyond the entry lifetime, so nothing survives to the next run
-        either. Writing costs 1.25x the normal input rate, which made caching a
-        pure surcharge in that configuration.
+        def edit(prompt: type[BasePrompt], stage: str) -> Runnable:
+            # Its own stage keeps an edit's tokens apart in the usage log.
+            return (
+                prompt.get_prompt()
+                | self.llm_factory.get_model(
+                    model_id=self.settings.summarization_model_id,
+                    temperature=0.0,
+                    stage=stage,
+                )
+                | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
+            )
 
-        This is measured, not predicted: across 24 real summarization calls the
-        usage logger recorded ``cache_read=0`` on every one, with a
-        ``cache_write`` on every one. Filtering is not gated by this: it scores
-        every collected post in several waves, so later waves can hit (on models
-        that accept a cache point at all).
-        """
-        max_posts = self.settings.max_posts
-        # None means "no cap", so the batch is however many posts survived
-        # filtering — routinely more than one wave, and caching helps.
-        return max_posts is None or max_posts > self.settings.max_concurrency
-
-    def _create_summarizer(
-        self,
-        model_id: LanguageModelId,
-        fixing_model_id: LanguageModelId,
-        use_thinking: bool = False,
-        thinking_budget_tokens: int | None = None,
-        max_tokens: int | None = None,
-    ):
-        model_info = self.llm_factory.get_model_info(model_id)
-        if not model_info:
-            raise ValueError(f"Invalid model ID: '{model_id}'")
-        fixing_llm = self.llm_factory.get_model(
-            model_id=LanguageModelId(fixing_model_id),
-            temperature=0.0,
-            stage="output-fixing",
-        )
-        # required_tags=["summary"] makes the parser raise on empty/malformed
-        # output so OutputFixingParser actually invokes the fixing model to
-        # repair it — otherwise a missing summary would silently pass through.
-        output_parser = OutputFixingParser.from_llm(
-            llm=fixing_llm,
+        self.shortener = edit(SummaryLengthPrompt, "summary-shortening")
+        if self.settings.review_summaries:
+            self.reviewer = edit(SummaryReviewPrompt, "summary-review")
+        # required_tags makes the parser raise on a malformed answer, so the fixing
+        # model repairs it; otherwise a missing summary would pass through.
+        parser = OutputFixingParser.from_llm(
+            llm=self.llm_factory.get_model(
+                model_id=self.settings.fixing_model_id,
+                temperature=0.0,
+                stage="output-fixing",
+            ),
             parser=HTMLTagOutputParser(
                 tag_names=SummarizationPrompt.output_variables,
                 required_tags=["summary"],
                 text_tags=self.SUMMARY_TEXT_TAGS,
             ),
         )
-        summarization_llm = self.llm_factory.get_model(
-            model_id=model_id,
-            temperature=0.0,
-            stage="summarization",
-            enable_thinking=use_thinking,
-            thinking_budget_tokens=thinking_budget_tokens,
-            max_tokens=max_tokens,
-            effort=self.settings.thinking_effort,
-        )
-        # Cache the static analysis instructions as a system prefix — but only
-        # when a later call can actually READ what an earlier one wrote.
-        prompt = SummarizationPrompt.get_prompt(
-            enable_prompt_cache=model_info.supports_prompt_caching
-            and self._cache_can_hit(),
-            use_converse=self.llm_factory.is_converse(summarization_llm),
-        )
-        # Same model, no thinking: cutting a finished draft to length needs no
-        # analysis, and with thinking on, one shortening call produced 11,643 and
-        # 15,751 output tokens in two prod runs — more than any summary. Sonnet 5.6
-        # has no off switch and thinks here at its default effort. Its own
-        # stage keeps those tokens apart from summarization's in the usage log.
-        shortening_llm = self.llm_factory.get_model(
-            model_id=model_id,
-            temperature=0.0,
-            stage="summary-shortening",
-            enable_thinking=False,
-            max_tokens=max_tokens,
-        )
-        self.shortener = (
-            SummaryLengthPrompt.get_prompt()
-            | shortening_llm
-            | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
-        )
-        # The source check edits a finished draft like the shortener does,
-        # so it runs the same way: same model, no thinking, its own stage.
-        if self.settings.review_summaries:
-            self.reviewer = (
-                SummaryReviewPrompt.get_prompt()
-                | self.llm_factory.get_model(
-                    model_id=model_id,
-                    temperature=0.0,
-                    stage="summary-review",
-                    enable_thinking=False,
-                    max_tokens=max_tokens,
-                )
-                | HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
+        return (
+            SummarizationPrompt.get_prompt()
+            | self.llm_factory.get_model(
+                model_id=self.settings.summarization_model_id,
+                temperature=0.0,
+                stage="summarization",
+                enable_thinking=self.settings.summarization_enable_thinking,
+                effort=self.settings.thinking_effort,
             )
-        return prompt | summarization_llm | output_parser
+            | parser
+        )
 
     @functools.cached_property
     def _give_up_at(self) -> float:
@@ -318,13 +219,10 @@ class Summarizer:
         if not substantive_posts:
             logger.warning("No posts had sufficient content to summarize.")
             return []
-        if self.settings.use_filtering:
-            posts_to_process = self._filter_posts(substantive_posts)
-            if not posts_to_process:
-                logger.warning("No posts remained after filtering.")
-                return []
-        else:
-            posts_to_process = substantive_posts
+        posts_to_process = self._filter_posts(substantive_posts)
+        if not posts_to_process:
+            logger.warning("No posts remained after filtering.")
+            return []
         # Rank and apply max_posts BEFORE summarizing, so we only pay to
         # summarize the posts that will actually ship (summarization is the
         # expensive LLM step).
@@ -423,7 +321,6 @@ class Summarizer:
 
         included = ", ".join(self.settings.included_topics)
         excluded = ", ".join(self.settings.excluded_topics)
-        strip_markup = self.settings.filter_on_visible_text
 
         inputs = [
             {
@@ -434,7 +331,7 @@ class Summarizer:
                 # meant ~87% of filtering input tokens were nav bars, inline
                 # styles and scripts. Summarization still receives the full
                 # HTML, which it needs for code blocks, tables and image URLs.
-                "post": visible_text(post.content) if strip_markup else post.content,
+                "post": visible_text(post.content),
                 "original_title": post.title,
                 # Provenance is evidence the text may not state: an Amazon
                 # Science post rarely names Amazon, and scored as off-topic.
@@ -549,14 +446,7 @@ class Summarizer:
 
         # Site furniture is stripped but the markup is kept: the summary needs the code
         # blocks, tables and image URLs that live in it.
-        inputs = [
-            {
-                "post": content_html(post.content)
-                if self.settings.summarize_on_cleaned_html
-                else post.content
-            }
-            for post in posts
-        ]
+        inputs = [{"post": content_html(post.content)} for post in posts]
         summaries = call_all(
             self.summarizer,
             inputs,
@@ -633,9 +523,7 @@ class Summarizer:
             answer = self.reviewer.invoke(
                 {
                     "summary": output.summary,
-                    "post": content_html(post.content)
-                    if self.settings.summarize_on_cleaned_html
-                    else post.content,
+                    "post": content_html(post.content),
                 }
             )
             reviewed = output.model_copy(

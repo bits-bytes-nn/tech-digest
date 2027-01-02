@@ -46,77 +46,41 @@ scraping:
   # AWS IPs): still reported in the crawl-health summary, but no SNS alert.
   expected_flaky_urls: []
 
+# The models below are the defaults of every stage; this file is the only document
+# that names them. Any LanguageModelId (app/domain/constants.py) works in any of the
+# three, and each is measured before it changes: scripts/replay_filter.py for the
+# filter, scripts/compare_summaries.py for the summaries.
 summarization:
-  use_filtering: True
+  # all | amazon: the rubric the filter scores against.
   filtering_criteria: all
   included_topics: # list of included topics
   excluded_topics: # list of excluded topics
-  # The filter runs on GPT-6.2 Sol: re-scoring the same real candidates moved the
-  # fewest posts across min_score of the models compared (design.md §9). Any
-  # LanguageModelId works here.
   filtering_model_id: openai.gpt-6.2-sol
-  filtering_enable_thinking: False
   summarization_model_id: anthropic.claude-sonnet-5-6
+  # Whether the writer is asked to think first. Some models think either way.
   summarization_enable_thinking: False
+  # The greeting and the title casing.
   greeting_model_id: anthropic.claude-haiku-5-5
-  max_concurrency: 5
-  # Rubric anchors: included-topic content 0.95/0.90/0.85; other content
-  # 0.80 Groundbreaking, 0.75 Excellent, 0.70 Strong, 0.60 Good, ... 0.05.
-  # 0.75 keeps every included-topic post plus Excellent-or-better other content.
-  min_score: 0.75
-  # Keep max_posts modest: mail clients truncate a message over ~100 KB, and each
-  # article card costs roughly 12-16 KB. The build logs the rendered size and
-  # warns when an issue would be clipped. 5 needs the KO budget tightened to
-  # ~4,000 chars (design.md §9).
-  max_posts: 3
-  # Optional cap on articles from any single source, applied after score ranking;
-  # slots the cap frees are backfilled in rank order, so it changes WHICH posts
-  # ship, never how many. Leave blank for a single-vendor digest
-  # (filtering_criteria: amazon) where source concentration is the point; set 2
-  # for a broad digest, where three cards from one blog reads like that vendor's
-  # release notes rather than a curated issue.
-  max_per_source: 2
-  # The same cap per product, as the filter names it (a model family for a model
-  # launch). For a single-vendor digest, where max_per_source does nothing.
-  # max_per_product: 1
-  # When more posts tie at the cut than there are slots, one extra call to the
-  # filtering model orders the tied posts against each other; off, the filter's
-  # impact and then publication time decide.
-  editorial_ranking: true
-  # A second pass checks each finished summary against its source and corrects
-  # statements that drifted from it (one call per article).
-  review_summaries: true
-  # Send the relevance filter the article's visible TEXT instead of its raw HTML.
-  # Markup is most of a page's tokens (one page: 77,417 chars of HTML around 5,669
-  # chars of article; the cost measurement is in docs/decisions.md), and the
-  # rubric scores topic and quality, which live in the prose. Summarization still
-  # gets the full HTML (it needs code blocks, tables and image URLs).
-  filter_on_visible_text: True
-  # Strip site furniture (scripts, nav, footers, inline styles, class hooks) from
-  # the HTML the summarizer receives, measured at -37% on summarization input
-  # tokens with every <pre>, <table> and article <img> preserved. The summarizer
-  # still gets HTML, unlike the filter above — code blocks, tables and image URLs
-  # all live in the markup. Set False to send the raw page.
-  summarize_on_cleaned_html: True
-  # Extended-thinking budgets (tokens), used only when *_enable_thinking is True.
-  # Must be >= 1024 and < the model's max output tokens (auto-clamped otherwise).
-  # NOTE: adaptive-thinking models (Sonnet 5+) IGNORE these budgets — they are
-  # steered by `thinking_effort` below. The budgets apply only to the
-  # budget-thinking models (Haiku 4.5, Sonnet 4.6, Opus 4.5 / 4.6).
-  # Leave unset unless a budget-thinking model is configured; an explicit value
-  # on an adaptive model only logs that it is ignored.
-  # filtering_thinking_budget_tokens: 4096
-  # summarization_thinking_budget_tokens: 8192
-  # Reasoning depth for newer models (Sonnet 5+ / Opus 4.7+ / Fable 5.x / GPT-6.x):
-  #   low | medium | high | xhigh | max
-  # Blank = model default ("medium" on Opus / Sonnet 5.6, Opus 5.5, Haiku 5.5 and the GPT models, "high"
-  # elsewhere). Applies only while thinking is on — except on models that cannot
-  # stop thinking (Opus / Sonnet 5.6, Opus 5.5, Fable 5.x, GPT-6.1 / 6.2 Sol, the Astra models), which get it
-  # with *_enable_thinking False too. Ignored by the budget-thinking models
-  # (Haiku 4.5, Sonnet 4.6, Opus 4.5 / 4.6).
+  # low | medium | high | xhigh | max, for the filter and the writer. Blank = the
+  # model's own default. Models that take a thinking budget ignore it.
   thinking_effort:
-  # Optional cap on summary output tokens (blank = use the model's maximum).
-  summarization_max_tokens:
+  # Model calls in flight at once.
+  max_concurrency: 5
+  # The filter's anchors: included topics 0.95/0.90/0.85; other content 0.80, 0.75,
+  # 0.70, 0.60 ... 0.05. 0.75 keeps every included-topic post and the best of the rest.
+  min_score: 0.75
+  # A card costs 12-16 KB, and mail clients cut a message at about 100 KB.
+  max_posts: 3
+  # At most this many posts per source or per product (as the filter names it). A freed
+  # slot goes to the next post, so a cap changes which posts ship, never how many.
+  # Leave max_per_source blank for a digest of one vendor, and set max_per_product.
+  max_per_source: 2
+  # max_per_product: 1
+  # One more filter-model call orders the posts tied at the cut; off, impact and then
+  # publication time decide.
+  editorial_ranking: true
+  # One more call per article checks its summary against the source and corrects it.
+  review_summaries: true
 
 newsletter:
   send_emails: True
