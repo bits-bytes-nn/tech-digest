@@ -3,6 +3,9 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2027-01-02: choosing the posts and writing them are two services (`application/select.py`, `write.py`)
+  joined in the pipeline; the prompts, the order and the mail are unchanged. design.md is rewritten as
+  structure and reasons, and both READMEs say what a first deployment needs.
 - 2027-01-02: `compare_summaries.py` is the one way to judge a change to the summaries; the rubric and
   `eval_summary_quality.py` are gone. `replay_filter.py compare` says where the live ranking call decides.
 - 2027-01-02: one line registers a model, and only `config-template.yaml` names the defaults. Prompt caching,
