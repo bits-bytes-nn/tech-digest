@@ -470,12 +470,10 @@ class SummarizationOptions(BaseModel):
     the greeting model, and ``SummarizerSettings`` with what only the run knows.
     """
 
-    use_filtering: bool = True
     filtering_criteria: FilteringCriteria = FilteringCriteria.ALL
     included_topics: list[str] = Field(default_factory=list)
     excluded_topics: list[str] = Field(default_factory=list)
     filtering_model_id: LanguageModelId
-    filtering_enable_thinking: bool = False
     summarization_model_id: LanguageModelId
     summarization_enable_thinking: bool = False
     max_concurrency: int = Field(default=10, ge=1)
@@ -493,24 +491,13 @@ class SummarizationOptions(BaseModel):
     # filtering model orders the tied posts against each other (§10); off, ties
     # fall to impact and recency.
     editorial_ranking: bool = False
-    # A second pass checks each finished summary against the final-check list
-    # (§9): one call per article, on the summarization model without thinking.
+    # A second pass checks each finished summary against its source (§9): one call per
+    # article, on the summarization model.
     review_summaries: bool = False
-    # The filter scores prose, so it gets visible text rather than HTML (§10).
-    filter_on_visible_text: bool = True
-    # The summarizer needs markup (code, tables, images) but not site furniture.
-    summarize_on_cleaned_html: bool = True
-    # Thinking budgets for budget-thinking models (Claude 4.x and older) only;
-    # adaptive-thinking models ignore them and use thinking_effort. None = the
-    # factory default, so only an explicitly set budget is reported as ignored.
-    filtering_thinking_budget_tokens: int | None = Field(default=None, ge=1024)
-    summarization_thinking_budget_tokens: int | None = Field(default=None, ge=1024)
     # Depth for adaptive-thinking models (output_config.effort) and GPT models
     # (reasoning.effort). None = the model's default. Sent only while thinking is
     # on, except on models that cannot stop thinking (§8).
     thinking_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
-    # Cap on summary output tokens; None = the model's maximum.
-    summarization_max_tokens: int | None = Field(default=None, ge=256)
 
 
 def gate_by_content_length(

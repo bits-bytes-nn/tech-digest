@@ -153,38 +153,9 @@ newsletter:
         assert len(config.scraping.rss_urls) == 1
 
 
-class TestSummarizationSwitchesReachTheSummarizer:
-    """A knob documented in the template must survive config load.
-
-    ``filter_on_visible_text`` and ``summarize_on_cleaned_html`` were documented
-    in config-template.yaml and design.md as switches with a "set False to revert"
-    instruction, but were never declared on the Summarization model — so
-    pydantic's ignore-extras dropped them and SummarizerSettings fell back to its
-    own default. The defaults matched, so the pipeline looked correct while both
-    switches did nothing at all.
-    """
-
-    @pytest.mark.parametrize(
-        "field", ["filter_on_visible_text", "summarize_on_cleaned_html"]
-    )
-    def test_switch_is_a_declared_field(self, field):
-        assert field in Summarization.model_fields
-
-    @pytest.mark.parametrize(
-        "field", ["filter_on_visible_text", "summarize_on_cleaned_html"]
-    )
-    def test_false_in_yaml_reaches_summarizer_settings(self, field):
-        from app.application.summarize import SummarizerSettings
-
-        section = Summarization(
-            filtering_criteria=FilteringCriteria.ALL,
-            filtering_model_id=LanguageModelId.CLAUDE_V5_SONNET,
-            summarization_model_id=LanguageModelId.CLAUDE_V5_SONNET,
-            greeting_model_id=LanguageModelId.CLAUDE_V4_5_HAIKU,
-            **{field: False},
-        )
-        settings = SummarizerSettings.model_validate(section.model_dump())
-        assert getattr(settings, field) is False
+class TestTemplateMatchesTheConfigModel:
+    """The template is the reference for every setting, so it may neither invent one nor
+    leave one out."""
 
     def test_template_documents_only_switches_that_exist(self):
         """Every summarization key in the shipped template must be a real field."""
@@ -238,22 +209,7 @@ class TestNewestModelsAreSelectable:
     """The newest Claude and GPT ids must load from YAML for every stage, and the
     shipped configs must agree with the code defaults."""
 
-    @pytest.mark.parametrize(
-        "model_value",
-        [
-            "anthropic.claude-haiku-5-5",
-            "anthropic.claude-sonnet-5-5",
-            "anthropic.claude-opus-5-5",
-            "anthropic.claude-sonnet-5-6",
-            "anthropic.claude-opus-5-6",
-            "anthropic.claude-fable-5-1",
-            "openai.gpt-6.2-sol",
-            "openai.gpt-6.1-sol",
-            "openai.gpt-6-sol",
-            "openai.gpt-6-luna",
-            "openai.gpt-6-astra",
-        ],
-    )
+    @pytest.mark.parametrize("model_value", [m.value for m in LanguageModelId])
     def test_every_stage_accepts_the_id(self, model_value):
         s = Summarization.model_validate(
             {
@@ -286,26 +242,6 @@ class TestNewestModelsAreSelectable:
 
         path = Path(__file__).resolve().parent.parent / "app" / "configs" / name
         return yaml.safe_load(path.read_text(encoding="utf-8"))["summarization"]
-
-    def test_the_template_defaults_to_the_chosen_models(self):
-        section = self._summarization("config-template.yaml")
-        assert section["filtering_model_id"] == LanguageModelId.GPT_6_2_SOL.value
-        assert (
-            section["summarization_model_id"]
-            == LanguageModelId.CLAUDE_V5_6_SONNET.value
-        )
-        assert section["greeting_model_id"] == LanguageModelId.CLAUDE_V5_5_HAIKU.value
-
-    @pytest.mark.parametrize("name", ["config-ci-batch.yaml"])
-    def test_ci_configs_use_the_template_models(self, name):
-        template = self._summarization("config-template.yaml")
-        section = self._summarization(name)
-        for key in (
-            "filtering_model_id",
-            "summarization_model_id",
-            "greeting_model_id",
-        ):
-            assert section[key] == template[key], (name, key)
 
     def test_a_config_missing_a_section_is_rejected(self):
         with pytest.raises(ValidationError):

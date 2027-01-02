@@ -1,130 +1,40 @@
-from abc import ABC
-from dataclasses import dataclass
 from typing import ClassVar
 
-from langchain_core.prompts import (
-    ChatPromptTemplate,
-    HumanMessagePromptTemplate,
-    SystemMessagePromptTemplate,
-)
+from langchain_core.prompts import ChatPromptTemplate
 
 from app.domain.constants import FilteringCriteria
 
 
-@dataclass(frozen=True)
-class BasePrompt(ABC):
-    system_prompt_template: str
-    human_prompt_template: str
-    input_variables: list[str]
-    output_variables: list[str] | None = None
+class BasePrompt:
+    """One pipeline step's prompt: fixed instructions around the step's inputs."""
 
-    def __post_init__(self) -> None:
-        self._validate_prompt_variables()
-
-    def _validate_prompt_variables(self) -> None:
-        if not self.input_variables:
-            return
-        for var in self.input_variables:
-            if not isinstance(var, str) or not var:
-                raise ValueError(f"Invalid input variable: {var}")
-            if (
-                f"{{{var}}}" not in self.human_prompt_template
-                and f"{{{var}}}" not in self.system_prompt_template
-            ):
-                raise ValueError(
-                    f"Input variable '{var}' not found in any prompt template."
-                )
-
-    # When set, prompt caching moves everything from this marker onward in the
-    # human template into the (cached) system prefix. This lets the large static
-    # rubric/instructions — which would otherwise sit after the volatile
-    # ``{post}`` and be uncacheable — become a stable cache prefix, WITHOUT
-    # duplicating the text (the human template remains the single source).
-    cache_split_marker: ClassVar[str | None] = None
+    system_prompt_template: ClassVar[str]
+    human_prompt_template: ClassVar[str]
+    #: What the step fills in, and the tags its answer carries.
+    input_variables: ClassVar[list[str]]
+    output_variables: ClassVar[list[str]]
 
     @classmethod
-    def get_prompt(
-        cls, enable_prompt_cache: bool = False, use_converse: bool = True
-    ) -> ChatPromptTemplate:
-        # Construct once to run variable validation (__post_init__).
-        cls(
-            input_variables=cls.input_variables,
-            output_variables=cls.output_variables,
-            system_prompt_template=cls.system_prompt_template,
-            human_prompt_template=cls.human_prompt_template,
-        )
-        system_template = cls.system_prompt_template
-        human_template = cls.human_prompt_template
-
-        if enable_prompt_cache and cls.cache_split_marker:
-            system_template, human_template = cls._split_for_cache(
-                system_template, human_template
-            )
-
-        if not enable_prompt_cache:
-            return ChatPromptTemplate.from_messages(
-                [
-                    SystemMessagePromptTemplate.from_template(system_template),
-                    HumanMessagePromptTemplate.from_template(human_template),
-                ]
-            )
-
-        # Mark the system prompt as a cache prefix. The two Bedrock backends use
-        # DIFFERENT, mutually-incompatible cache markers, so emit only the one
-        # matching the backend that will actually run:
-        #   - ChatBedrockConverse: a trailing ``{"cachePoint": {...}}`` block.
-        #     (Putting a ``cache_control`` text block here is fine, but a
-        #      cachePoint block in a ChatBedrock request raises a ValueError.)
-        #   - ChatBedrock: ``cache_control: {ephemeral}`` on the text block.
-        # The volatile ``{post}`` stays in the human message (after the cache
-        # breakpoint); the system prefix is byte-identical across every post in
-        # a run, so the cache hits.
-        if use_converse:
-            system_content: list[dict] = [
-                {"type": "text", "text": system_template},
-                {"cachePoint": {"type": "default"}},
-            ]
-        else:
-            system_content = [
-                {
-                    "type": "text",
-                    "text": system_template,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ]
+    def get_prompt(cls) -> ChatPromptTemplate:
         return ChatPromptTemplate.from_messages(
-            [("system", system_content), ("human", human_template)]
+            [
+                ("system", cls.system_prompt_template),
+                ("human", cls.human_prompt_template),
+            ]
         )
-
-    @classmethod
-    def _split_for_cache(
-        cls, system_template: str, human_template: str
-    ) -> tuple[str, str]:
-        """Move the human template's tail (from ``cache_split_marker`` on) into
-        the system prefix. Returns ``(new_system, new_human)``."""
-        marker = cls.cache_split_marker
-        if not marker or marker not in human_template:
-            return system_template, human_template
-        head, sep, tail = human_template.partition(marker)
-        new_system = f"{system_template}\n\n{sep}{tail}".rstrip()
-        new_human = head.rstrip()
-        return new_system, new_human
 
 
 class FilteringPrompt(BasePrompt):
-    input_variables: list[str] = [
+    input_variables: ClassVar[list[str]] = [
         "post",
         "original_title",
         "source_url",
         "included_topics",
         "excluded_topics",
     ]
-    output_variables: list[str] = ["score", "reason", "product", "impact"]
-    system_prompt_template: str = ""
-    human_prompt_template: str = ""
-    # Everything from this marker onward is the static rubric; caching moves it
-    # into the cached system prefix (the data block before it stays in human).
-    cache_split_marker: ClassVar[str | None] = "**EVALUATION PROCESS:**"
+    output_variables: ClassVar[list[str]] = ["score", "reason", "product", "impact"]
+    system_prompt_template: ClassVar[str] = ""
+    human_prompt_template: ClassVar[str] = ""
 
     _system_prompt_template: ClassVar[dict[FilteringCriteria, str]] = {
         FilteringCriteria.ALL: """You are an expert machine learning research evaluator with deep expertise in ML
@@ -347,17 +257,21 @@ integration, or not news). One digit]</impact>""",
 
 
 class GreetingPrompt(BasePrompt):
-    input_variables: list[str] = ["context"]
-    output_variables: list[str] = ["greeting"]
+    input_variables: ClassVar[list[str]] = ["context"]
+    output_variables: ClassVar[list[str]] = ["greeting"]
     # Visible-length window enforced by Greeter after generation. Kept here so
     # the number the prompt states and the number the code checks cannot drift.
     LENGTH_RANGE: ClassVar[tuple[int, int]] = (100, 150)
-    system_prompt_template: str = """You are Peccy, a seasoned tech expert with deep knowledge of systems architecture,
+    system_prompt_template: ClassVar[
+        str
+    ] = """You are Peccy, a seasoned tech expert with deep knowledge of systems architecture,
 technology history, and software craftsmanship. You communicate with a direct, confident style while sharing valuable
 technical insights and connecting historical context to modern developments. Your expertise makes you a trusted voice
 in the tech community."""
 
-    human_prompt_template: str = """Write a weekly newsletter introduction in Korean using the context below.
+    human_prompt_template: ClassVar[
+        str
+    ] = """Write a weekly newsletter introduction in Korean using the context below.
 
 **CONTEXT:**
 <context>{context}</context>
@@ -394,17 +308,19 @@ class GreetingRevisionPrompt(BasePrompt):
     still too long; a single number plus "drop a whole sentence" lands most of them.
     """
 
-    input_variables: list[str] = [
+    input_variables: ClassVar[list[str]] = [
         "draft",
         "measured",
         "target_min",
         "target_max",
         "target",
     ]
-    output_variables: list[str] = ["greeting"]
-    system_prompt_template: str = GreetingPrompt.system_prompt_template
+    output_variables: ClassVar[list[str]] = ["greeting"]
+    system_prompt_template: ClassVar[str] = GreetingPrompt.system_prompt_template
 
-    human_prompt_template: str = """작성한 뉴스레터 인트로가 {measured}자입니다. {target_min}~{target_max}자여야 하니
+    human_prompt_template: ClassVar[
+        str
+    ] = """작성한 뉴스레터 인트로가 {measured}자입니다. {target_min}~{target_max}자여야 하니
 **{target}자 안팎**으로 다시 쓰세요.
 
 **DRAFT:**
@@ -427,11 +343,15 @@ class TitleCasePrompt(BasePrompt):
     that changes more than letter case.
     """
 
-    input_variables: list[str] = ["titles"]
-    output_variables: list[str] = ["titles"]
-    system_prompt_template: str = """You are a copy editor for an English-language technical
+    input_variables: ClassVar[list[str]] = ["titles"]
+    output_variables: ClassVar[list[str]] = ["titles"]
+    system_prompt_template: ClassVar[
+        str
+    ] = """You are a copy editor for an English-language technical
 newsletter. You apply headline title case and change nothing else."""
-    human_prompt_template: str = """Convert each title below to title case (Chicago style).
+    human_prompt_template: ClassVar[
+        str
+    ] = """Convert each title below to title case (Chicago style).
 
 **TITLES (JSON array):**
 {titles}
@@ -461,11 +381,15 @@ class EditorialRankingPrompt(BasePrompt):
     compare; the selection code still applies the caps and the slot count.
     """
 
-    input_variables: list[str] = ["candidates", "included_topics", "slots"]
-    output_variables: list[str] = ["ranking"]
-    system_prompt_template: str = """You are the editor of a weekly technical newsletter. You decide
+    input_variables: ClassVar[list[str]] = ["candidates", "included_topics", "slots"]
+    output_variables: ClassVar[list[str]] = ["ranking"]
+    system_prompt_template: ClassVar[
+        str
+    ] = """You are the editor of a weekly technical newsletter. You decide
 which of several equally relevant posts the readers most need to read this week."""
-    human_prompt_template: str = """These posts all passed the newsletter's relevance filter with
+    human_prompt_template: ClassVar[
+        str
+    ] = """These posts all passed the newsletter's relevance filter with
 the same or nearly the same score, and only {slots} of them fit in this week's issue.
 
 **WHAT THE READERS WANT:** {included_topics}
@@ -519,16 +443,15 @@ _FINAL_CHECK: str = """1. 📊 섹션의 숫자를 하나씩 보세요. 📌·�
 
 
 class SummarizationPrompt(BasePrompt):
-    input_variables: list[str] = ["post"]
-    output_variables: list[str] = ["summary", "one_liner", "tags", "urls"]
-    system_prompt_template: str = """You are an expert technical writer and content analyst specializing in software
+    input_variables: ClassVar[list[str]] = ["post"]
+    output_variables: ClassVar[list[str]] = ["summary", "one_liner", "tags", "urls"]
+    system_prompt_template: ClassVar[
+        str
+    ] = """You are an expert technical writer and content analyst specializing in software
 engineering, machine learning, and system architecture. Your goal is to create clear, engaging, and accurate
 explanations that make complex technical concepts accessible without sacrificing depth or precision."""
-    # The static analysis instructions begin here; caching moves them into the
-    # cached system prefix while the post itself stays in the human message.
-    cache_split_marker: ClassVar[str | None] = "**CORE PRINCIPLES:**"
 
-    human_prompt_template: str = (
+    human_prompt_template: ClassVar[str] = (
         """Analyze and explain the following blog post in a comprehensive yet accessible manner, writing in
 Korean:
 
@@ -726,11 +649,15 @@ class SummaryReviewPrompt(BasePrompt):
     the writer does not see in its own draft.
     """
 
-    input_variables: list[str] = ["summary", "post"]
-    output_variables: list[str] = ["summary"]
-    system_prompt_template: str = """You are the fact checker of a technical newsletter. You compare
+    input_variables: ClassVar[list[str]] = ["summary", "post"]
+    output_variables: ClassVar[list[str]] = ["summary"]
+    system_prompt_template: ClassVar[
+        str
+    ] = """You are the fact checker of a technical newsletter. You compare
 a finished article summary with its source and correct only what the source does not support."""
-    human_prompt_template: str = """아래는 원문과 그 원문으로 쓴 한국어 요약입니다. 요약의 문장을 하나씩 원문과 대조해,
+    human_prompt_template: ClassVar[
+        str
+    ] = """아래는 원문과 그 원문으로 쓴 한국어 요약입니다. 요약의 문장을 하나씩 원문과 대조해,
 원문과 뜻이 달라진 곳만 고치세요.
 
 <post>{post}</post>
@@ -762,11 +689,19 @@ class SummaryLengthPrompt(BasePrompt):
     count and a target.
     """
 
-    input_variables: list[str] = ["summary", "measured", "limit", "target", "cut"]
-    output_variables: list[str] = ["summary"]
-    system_prompt_template: str = SummarizationPrompt.system_prompt_template
+    input_variables: ClassVar[list[str]] = [
+        "summary",
+        "measured",
+        "limit",
+        "target",
+        "cut",
+    ]
+    output_variables: ClassVar[list[str]] = ["summary"]
+    system_prompt_template: ClassVar[str] = SummarizationPrompt.system_prompt_template
 
-    human_prompt_template: str = """아래 요약은 가시 텍스트 기준 {measured}자로 상한 {limit}자를 넘습니다. 약 {target}자가
+    human_prompt_template: ClassVar[
+        str
+    ] = """아래 요약은 가시 텍스트 기준 {measured}자로 상한 {limit}자를 넘습니다. 약 {target}자가
 되도록 {cut}자 정도를 지우세요.
 
 <draft>{summary}</draft>

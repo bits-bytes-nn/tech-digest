@@ -36,7 +36,7 @@ from botocore.exceptions import ClientError
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from app.adapters.bedrock import _LANGUAGE_MODEL_INFO, BedrockCrossRegionModelHelper
+from app.adapters.bedrock import MODEL_CONTRACTS, BedrockCrossRegionModelHelper
 from app.application.summarize import SummarizerSettings
 from app.domain.constants import EnvVars, LanguageModelId
 from app.logger import logger
@@ -74,7 +74,7 @@ def _models_to_profile(config, all_models: bool) -> dict[LanguageModelId, str]:
     """The configured models, plus every other registry entry with ``all_models``."""
     models = _configured_models(config)
     if all_models:
-        for model in _LANGUAGE_MODEL_INFO:
+        for model in MODEL_CONTRACTS:
             models.setdefault(model, "registry")
     return models
 

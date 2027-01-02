@@ -4,7 +4,7 @@
 
 **그 주의 AI/ML 엔지니어링 블로그 글을 골라 요약해 메일로 보내 주는 자동화 뉴스레터.**
 
-Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로 정의·오케스트레이션.
+Amazon Bedrock 기반(필터 모델과 작성 모델을 나눠 사용) · AWS 위에서 CDK로 정의·오케스트레이션.
 
 [![CI](https://github.com/bits-bytes-nn/tech-digest/actions/workflows/ci.yml/badge.svg)](https://github.com/bits-bytes-nn/tech-digest/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
@@ -21,7 +21,7 @@ Amazon Bedrock 기반(필터 GPT-6.2 Sol, 요약 Claude) · AWS 위에서 CDK로
 
 ## 주요 기능
 
-- **AI 기반 큐레이션**. Amazon Bedrock에서 GPT-6.2 Sol이 글마다 관련성을 점수로 매기고,
+- **AI 기반 큐레이션**. Amazon Bedrock의 필터 모델이 글마다 관련성을 점수로 매기고,
   Claude가 여러 섹션으로 구조화된 요약을 씁니다.
 - **다중 소스 집계**. 약 15개 기술 블로그(AWS, Google, Meta, Microsoft, NVIDIA 등)에서
   글을 모읍니다. HTML 스크레이퍼 하나를 빼면 모두 RSS로 읽습니다. 요청마다 SSRF 가드를
@@ -104,8 +104,9 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API 키(직접 넣는 SecureString)와 Batch 큐/정의 이름을
   저장합니다.
 - **SES**로 뉴스레터를 전달하고, **SNS**로는 문제가 있을 때만 알림을 보냅니다.
-- **Bedrock(us-west-2)**. GPT-6.2 Sol(필터, 동점 편집 순위), Claude Sonnet 5.6(요약, 검토, 축약),
-  Claude Haiku 5.5(인사말, 제목 Title Case, 출력 복구). 호출은 Bedrock Runtime의
+- **Bedrock(us-west-2)**. 필터 모델(관련성 판정, 동점 편집 순위), 작성 모델(요약, 원문 대조, 축약), 작은
+  모델(인사말, 제목 Title Case, 출력 복구)을 씁니다. 모델 이름은
+  [`config-template.yaml`](./app/configs/config-template.yaml)에만 적습니다. 호출은 Bedrock Runtime의
   Converse/InvokeModel API로 합니다. [`app/domain/constants.py`](./app/domain/constants.py)의 `LanguageModelId`
   카탈로그에 있는 모델은 OpenAI GPT-6 모델을 포함해 스테이지별로 골라 쓸 수 있습니다.
   모델별 요청 규칙(thinking 끄기 값, effort, GPT 호출 방식)은 design.md §8에 있습니다.
@@ -142,9 +143,7 @@ scraping:
     - "https://www.amazon.science/index.rss"
 
 summarization:
-  filtering_model_id: openai.gpt-6.2-sol
-  summarization_model_id: anthropic.claude-sonnet-5-6
-  greeting_model_id: anthropic.claude-haiku-5-5
+  # 모델 ID 세 개는 config-template.yaml 참고
   min_score: 0.75                        # 이 점수 이상인 글만 유지
   max_posts: 3                           # 5로 올리려면 KO 예산을 약 4,000자로 조여야 함(design.md §9)
   max_per_source: 2                      # 소스 다양성 캡(선택). 빈 자리는 랭크 순으로

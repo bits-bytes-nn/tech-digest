@@ -4,7 +4,7 @@
 
 **An automated newsletter that curates, filters, summarizes, and emails the week's best AI/ML engineering posts.**
 
-Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrated on AWS, defined with the CDK.
+Powered by Amazon Bedrock (one model filters, another writes) · orchestrated on AWS, defined with the CDK.
 
 [![CI](https://github.com/bits-bytes-nn/tech-digest/actions/workflows/ci.yml/badge.svg)](https://github.com/bits-bytes-nn/tech-digest/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
@@ -21,7 +21,7 @@ Powered by Amazon Bedrock (GPT-6.2 Sol filters, Claude summarizes) · orchestrat
 
 ## Features
 
-- **AI-powered curation**. On Amazon Bedrock, GPT-6.2 Sol scores each post for
+- **AI-powered curation**. On Amazon Bedrock, a filter model scores each post for
   relevance and Claude writes a structured, multi-section summary.
 - **Multi-source aggregation**. pulls from about 15 tech blogs, all through RSS
   but one HTML scraper (AWS, Google, Meta, Microsoft, NVIDIA, and more), with
@@ -108,9 +108,9 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SSM Parameter Store**. LangChain API key (a SecureString you put yourself) and Batch
   queue/definition names.
 - **SES**. newsletter delivery. **SNS** — alerts, sent only when something goes wrong.
-- **Bedrock (us-west-2)**. GPT-6.2 Sol (filter, editorial tie ranking), Claude Sonnet 5.6
-  (summarize, review, shortening), Claude Haiku 5.5 (greeting, title casing and output
-  repair). Calls go through the Bedrock Runtime Converse/InvokeModel APIs. Any model in the `LanguageModelId`
+- **Bedrock (us-west-2)**. a filter model (relevance, editorial tie ranking), a writing
+  model (summarize, source check, shortening) and a small model (greeting, title casing,
+  output repair), named in [`config-template.yaml`](./app/configs/config-template.yaml). Calls go through the Bedrock Runtime Converse/InvokeModel APIs. Any model in the `LanguageModelId`
   catalog in [`app/domain/constants.py`](./app/domain/constants.py) is selectable per
   stage, including OpenAI GPT-6 models; per-model request rules (thinking
   off-switches, effort, the GPT dialect) are in design.md §8.
@@ -147,9 +147,7 @@ scraping:
     - "https://www.amazon.science/index.rss"
 
 summarization:
-  filtering_model_id: openai.gpt-6.2-sol
-  summarization_model_id: anthropic.claude-sonnet-5-6
-  greeting_model_id: anthropic.claude-haiku-5-5
+  # three model ids, see config-template.yaml
   min_score: 0.75                        # keep posts scoring >= this
   max_posts: 3                           # 5 needs the KO budget tightened to ~4,000 chars (design.md §9)
   max_per_source: 2                      # optional diversity cap; unfilled slots are

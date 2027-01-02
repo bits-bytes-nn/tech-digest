@@ -12,7 +12,7 @@
 | --- | --- |
 | 전체가 어떻게 돌아가는지 한 번에 보기 | [1. 시스템 개요](#1-시스템-개요), [2. 다이어그램](#2-아키텍처-다이어그램) |
 | 크롤링할 블로그 추가·수정 | [6. 크롤링 & 파싱](#6-크롤링--파싱-appadaptersfeedspy) |
-| 요약 품질이 마음에 안 들 때 | [9. 프롬프트](#9-프롬프트--프롬프트-캐싱-appapplicationpromptspromptspy), [10. 필터링 & 요약](#10-필터링--요약-appapplicationsummarizepy) |
+| 요약 품질이 마음에 안 들 때 | [9. 프롬프트](#9-프롬프트-appapplicationpromptspromptspy), [10. 필터링 & 요약](#10-필터링--요약-appapplicationsummarizepy) |
 | 메일 모양·레이아웃 손보기 | [13. 렌더링](#13-뉴스레터-렌더링-appadaptersrenderingpy), [14. 템플릿](#14-이메일-템플릿-apptemplates) |
 | 새 모델로 갈아타기 | [5. 상수](#5-상수--enum-appdomainconstantspy), [8. 모델 팩토리](#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy) |
 | 비용이 얼마나 드는지, 어디에 쓰이는지 | [8. 모델 팩토리](#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy), [13. 렌더링](#13-뉴스레터-렌더링-appadaptersrenderingpy) |
@@ -36,7 +36,7 @@
 6. [크롤링 & 파싱 (`app/adapters/feeds.py`)](#6-크롤링--파싱-appadaptersfeedspy)
 7. [크롤러 헬스 추적](#7-크롤러-헬스-추적)
 8. [Bedrock 모델 팩토리 (`bedrock.py`) & 배치 처리 (`llm_batching.py`)](#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy)
-9. [프롬프트 & 프롬프트 캐싱 (`app/application/prompts/prompts.py`)](#9-프롬프트--프롬프트-캐싱-appapplicationpromptspromptspy)
+9. [프롬프트 (`app/application/prompts/prompts.py`)](#9-프롬프트-appapplicationpromptspromptspy)
 10. [필터링 & 요약 (`app/application/summarize.py`)](#10-필터링--요약-appapplicationsummarizepy)
 11. [콘텐츠 충분성 게이트](#11-콘텐츠-충분성-게이트)
 12. [인사말 생성 (`app/application/greet.py`)](#12-인사말-생성-appapplicationgreetpy)
@@ -253,24 +253,16 @@ tech-digest/
 템플릿에 적힌 키가 한쪽에만 생겨 조용히 무시되기 때문입니다. `tests/test_config.py`가
 템플릿의 `summarization` 키가 모두 실제 필드인지 확인합니다.
 
-- `use_filtering`. LLM 관련성 필터를 켜고 끕니다.
 - `filtering_criteria`. `all` 또는 `amazon`(어느 프롬프트 변형을 쓸지 고릅니다).
 - `included_topics` / `excluded_topics`: 필터의 방향을 미세 조정합니다.
 - `filtering_model_id` / `summarization_model_id` / `greeting_model_id`: 단계별
-  Bedrock 모델 ID(Claude 또는 GPT). **세 값 모두 필수이고 기본값이 없습니다.** 템플릿과
-  배포된 두 스테이지는 GPT-6.2 Sol / Sonnet 5.6 / Haiku 5.5를 씁니다(필터 모델을 고른 이유는 §9).
+  Bedrock 모델 ID(Claude 또는 GPT). **세 값 모두 필수이고 기본값이 없습니다.** 지금 쓰는
+  모델은 `config-template.yaml`에만 적습니다(필터 모델을 고르는 기준은 §9).
   `greeting_model_id`는 카드 제목 Title Case 정리(§12)에도 쓰입니다.
-- `filtering_enable_thinking` / `summarization_enable_thinking`(기본 False): 해당
-  단계에서 확장 사고(extended thinking)를 켭니다.
-- `filtering_thinking_budget_tokens` / `summarization_thinking_budget_tokens`(기본 비움 =
-  팩토리 기본 4096): 예산형 사고 모델(Haiku 4.5, Sonnet 4.6, Opus 4.5·4.6)에만 쓰입니다. 적응형 사고 모델에
-  값을 직접 넣으면 무시된다는 경고만 남기므로, 배포된 두 스테이지는 이 키를 두지 않습니다.
+- `summarization_enable_thinking`(기본 False): 요약을 쓰기 전에 생각하도록 요청합니다. 요청하지 않아도 생각하는
+  모델이 있습니다(§8). 필터에는 요청하지 않습니다.
 - `thinking_effort`(기본 비움): 적응형 사고 모델과 GPT 모델의 사고 깊이
   (`low`·`medium`·`high`·`xhigh`·`max`). 비우면 모델 기본값입니다(§8).
-- `summarization_max_tokens`(선택): 요약 출력 토큰 상한. 비우면 모델 최대치입니다. 짧은 답만
-  받는 호출은 설정 없이 코드의 상한을 씁니다(필터 `Summarizer.FILTER_MAX_TOKENS`와 편집 순위
-  `EDITORIAL_MAX_TOKENS` 8192, 인사말 `GREETING_MAX_TOKENS`와 제목 정리 `TITLE_CASE_MAX_TOKENS` 4096). 상한이 없으면 호출마다 모델
-  최대 출력만큼을 분당 토큰 할당량에서 예약합니다.
 - `max_concurrency`(기본 10): Bedrock 요청의 동시성 한도.
 - `min_score`(기본 0.7, 0-1): 관련성 컷오프 점수.
 - `max_posts`(선택): 다이제스트에 실을 글 수의 상한. 메일 클라이언트가 약 100KB를
@@ -289,10 +281,6 @@ tech-digest/
 - `editorial_ranking`(기본 False): 컷에 걸친 동점 글이 자리보다 많을 때 필터 모델을 한 번 더
   불러 그 글들끼리 순서를 매깁니다(§10). 끄면 영향도와 게시일이 가릅니다.
 - `review_summaries`(기본 False): 완성된 요약마다 원문과 한 번 더 대조합니다(§9).
-- `filter_on_visible_text`(기본 True): 필터에 원시 HTML이 아니라 본문 텍스트만
-  보냅니다(§10).
-- `summarize_on_cleaned_html`(기본 True): 요약기에 보낼 HTML에서 스크립트·내비게이션
-  같은 사이트 장식을 걷어냅니다. 코드·표·이미지는 그대로 남습니다(§10).
 
 ### `Newsletter`
 - `send_emails`, `save_articles`, `convert_to_images`: 출력 동작을 켜고 끄는
@@ -329,19 +317,8 @@ tech-digest/
   SNS 토픽 ARN, 이미지 빌드 식별값 `BUILD_COMMIT`·`BUILD_CONFIG_SHA256`(§18)입니다.
 - `FilteringCriteria`. `ALL` 또는 `AMAZON`. 필터링 프롬프트를 고를 때 씁니다.
 - `ISSUE_LANGUAGE`(`ko`). 호는 한국어로만 냅니다. `<html lang>`과 S3 보관본·원장 이름에 씁니다.
-- `LanguageModelId`. Bedrock 모델 ID 카탈로그입니다. Claude
-  (**Opus 5.6 / 5.5**, **Sonnet 5.6 / 5.5**, **Haiku 5.5**, **Fable 5.2 / 5.1**, Opus 5, Sonnet 5,
-  Opus 4.5/4.6/4.7/4.8, Sonnet 4.6, Haiku 4.5)와 OpenAI **GPT-6.3 Astra**, **GPT-6.2 Sol / Astra**,
-  **GPT-6.1 Sol / Terra**, **GPT-6 Sol / Luna / Astra**가 들어 있습니다.
-  새 모델을 추가할 때는 여기와 `adapters/bedrock.py`의 `_LANGUAGE_MODEL_INFO` **양쪽에**
-  함께 넣어야 합니다. **이 enum의 모든 멤버는 `_LANGUAGE_MODEL_INFO`에 항목이 있어야
-  하고, 테스트가 그걸 검사합니다.** enum은 설정이 고를 수 있는 선택지이므로, 여기 있는
-  값을 골랐다가 `Summarizer` 생성 시점에 `Unsupported model ID`로 죽으면 안 됩니다.
-  퇴역한 모델은 목록에 남기지 않고 지웁니다. Claude 5 세대(Opus 5 / Sonnet 5 이후)는
-  요청 계약이 달라 `supports_sampling_params=False` + `uses_adaptive_thinking=True`가
-  **반드시** 필요하고, 여기에 `thinks_when_omitted=True`와 모델별 `thinking_off_type`이
-  더 붙습니다(§8). 이를 빠뜨리면 모든 호출이 거부되면서도 실행은 정상 종료해 이메일만
-  조용히 누락되므로, 이 계약을 테스트로 고정해 두었습니다.
+- `LanguageModelId`. 설정이 고를 수 있는 Bedrock 모델 ID입니다. 새 모델은 여기에 한 줄, `adapters/bedrock.py`의
+  `MODEL_CONTRACTS`에 한 줄을 더합니다. 규약이 빠진 ID가 있으면 테스트가 실패합니다.
 - `LocalPaths`. 디렉터리와 파일명 상수(inputs, outputs, logs, templates,
   recipients).
 - `SSMParams` / `S3Paths`: SSM 파라미터 suffix와 S3 프리픽스
@@ -689,79 +666,23 @@ AWS에서 실행하다 소스가 `FAILED`, `likely_broken`, `pages_unreadable`, 
 
 모델 레지스트리와 모델 생성은 Bedrock 어댑터 `adapters/bedrock.py`에 있고, 모든 LLM 호출이
 함께 쓰는 배치 처리·재시도·태그 파서는 `application/llm_batching.py`에 있습니다. 서비스는
-팩토리를 직접 만들지 않고 `ChatModelProvider` 포트(`get_model`, `get_model_info`,
-`is_converse`)로 받습니다(§16).
+팩토리를 직접 만들지 않고 `ChatModelProvider` 포트(`get_model`)로 받습니다(§16).
 
-### `LanguageModelInfo`와 `_LANGUAGE_MODEL_INFO`
-모델별 역량 메타데이터 레지스트리입니다(컨텍스트 윈도우, 최대 출력 토큰, 프롬프트
-캐싱·사고·stop sequence 지원 여부, 요청 형식 플래그). 팩토리는 이걸 보고 요청을
-검증하고 기능을 안전하게 켭니다. 레지스트리에는 코드가 실제로 읽는 역량만 둡니다. 예외는
-`context_window_size` 하나로, 읽는 코드는 없지만 "이 모델에 긴 기사를 보내도 되는가"를
-알려 주는 문서값이라 남겨 두었고 테스트가 하한을 고정합니다.
+### 모델별 요청 규약 (`RequestContract`)
 
-신세대 모델(Sonnet 5 이상)은 요청 형식이 달라, 두 개의 역량 플래그로 이를 구분합니다.
+모델마다 받는 요청이 다르고, 어긋난 요청은 전부 `ValidationException`으로 거부되어 그 주 호를 잃습니다.
+그래서 모델을 부르는 방식은 규약 일곱 가지로 정리하고, `MODEL_CONTRACTS`가 모델마다 그중 하나를 가리킵니다.
+규약은 직접 호출해 확인한 값입니다(`decisions.md`).
 
-- `supports_sampling_params`. 신세대 모델은 샘플링 파라미터(`temperature`/`top_k`/
-  `top_p`)를 제거했고, 이를 포함한 요청은 `ValidationException`으로 거부합니다. 이
-  플래그가 False면 팩토리가 해당 파라미터를 아예 보내지 않습니다(구세대 호환을 위해
-  기본 True).
-- `uses_adaptive_thinking`. 신세대 모델은 명시적 사고 예산
-  (`thinking.type="enabled"` + `budget_tokens`) 대신 **적응형 사고**
-  (`thinking.type="adaptive"`)만 허용합니다. 사고 깊이는 토큰 예산이 아니라
-  `output_config.effort`로 조절합니다. 이 플래그가 True면 팩토리가 적응형 형식으로
-  전환합니다.
+- `sampling`. `temperature`를 받는지입니다. Opus 4.7 이후의 Claude와 GPT는 거부합니다.
+- `thinking`. 사고 예산(`budget_tokens`)을 받는지, 적응형 사고만 받는지입니다.
+- `thinks_unasked`. 요청에 사고 얘기가 없어도 사고하는지입니다. 그런 모델은 필드를 빼는 것으로 사고를 끌 수
+  없습니다.
+- `off`. 사고를 끄는 값입니다. 없는 모델은 `effort`로 깊이만 줄일 수 있습니다.
 
-두 플래그 중 하나라도 틀리면 모든 호출이 거부되는데, 통과 글이 0건이어도 파이프라인은
-정상 종료하므로 Batch는 성공으로 기록하고 이메일만 조용히 누락됩니다. 새 세대 모델을 추가할
-때는 두 플래그를 함께 설정하세요.
-
-Claude 5 세대에는 사고를 끄는 방법을 나타내는 플래그가 두 개 더 붙습니다. us-west-2
-Converse로 직접 호출해 확인한 값입니다.
-
-- `thinks_when_omitted`. 요청에 `thinking` 필드가 없어도 적응형 사고를 하는
-  모델입니다. Sonnet 5·Opus 5와 5.5·5.6 세대, Fable 5.1·5.2가 여기에 해당합니다. 적응형
-  전용인 Opus 4.7/4.8은 필드를 빼면 사고하지 않습니다. 그래서 이 표시가 있는 모델에서는
-  필드를 빼는 것으로는 사고를 끌 수 없습니다.
-- `thinking_off_type`. 위 모델에서 사고를 끄는 값이 모델마다 다릅니다. Sonnet 5,
-  Opus 5, Haiku 5.5는 `thinking.type="disabled"`를 받습니다. Sonnet 5.5는
-  `disabled`를 400으로 거부하고 오류 메시지에서 `between_tools`를 대신 쓰라고
-  알려 줍니다. Opus 5.5, 5.6 세대, Fable 5.1·5.2는 둘 다 거부해 `None`입니다. 팩토리는 `*_enable_thinking=False`일 때 이 값을 보내고
-  effort는 뺍니다. 조절할 사고가 남지 않았고, Haiku 5.5는 `disabled`와 effort
-  `max`를 함께 보내면 거부하기 때문입니다. 끄는 방법이 없는 모델에는 effort만
-  보냅니다. effort를 비워 두면 모델 기본값을 쓰는데, Opus 5.5, Haiku 5.5, 5.6 세대는
-  `medium`, 나머지는 `high`입니다.
-
-Opus 5.6과 Fable 5.1·5.2는 호출하는 리전의 계정 데이터 보존 모드가 `aws_review`여야 부를 수
-있습니다. 아니면 요청 형식과 상관없이 모든 호출을 `ValidationException`("data retention mode
-'default' is not available for this model")으로 거부합니다. 계정 단위 결정이라 코드에서 다루지
-않으며, 현재 값과 바꾸는 방법은 [operations.md](./operations.md)에 있습니다.
-
-Opus 5.5, Sonnet 5.5, 5.6 세대, Fable 5.1은 강제 도구 호출(`tool_choice`의 `any` 또는 특정
-도구)도 400으로 거부합니다(Opus 5.5·Sonnet 5.5는 직접 확인, 5.6 세대는 모델 카드 기준). 지금 파이프라인은
-`with_structured_output`이나 `bind_tools`를 쓰지 않으므로 이를 위한 플래그는 두지
-않습니다. langchain_aws는 도구를 강제하지 않으면 텍스트 답변을 조용히 `None`으로 파싱하므로,
-도구 호출을 도입할 때 이 제약을 함께 다뤄야 합니다.
-
-**OpenAI GPT 모델(`request_dialect="openai"`).** GPT-6.3 Astra, GPT-6.2 Sol·Astra, GPT-6.1
-Sol·Terra, GPT-6 Sol·Luna·Astra를 Bedrock Runtime의 Converse API로 호출합니다(OpenAI 호환
-엔드포인트가 아닙니다). 직접 호출해 확인한 요청 계약은 Claude와 다릅니다.
-
-- `temperature`와 `stopSequences`를 거부합니다. 레거시 stop sequence는
-  `supports_stop_sequences=False`인 모델에 보내지 않습니다. Converse `cachePoint`는 처음 측정할
-  때 `AccessDenied`로 거부됐고, 지금은 받아들이지만 암묵적 캐시보다 더 읽히는 것이 없어
-  `supports_prompt_caching=False`로 둡니다. Bedrock의 암묵적 캐시는 그대로 적용됩니다.
-- 추론 깊이는 `additionalModelRequestFields.reasoning.effort`(`low`-`max`)입니다.
-  `thinking`이나 `output_config`를 보내면 안 됩니다. effort를 비워 두면 모델 기본값
-  `medium`으로 추론합니다.
-- 끄는 값은 `reasoning.effort="none"`입니다. GPT-6.1 Terra, GPT-6 Sol, Luna는 받지만
-  GPT-6.2·6.1 Sol과 Astra 모델은 거부하므로, 이들은 Opus 5.5처럼 끌 방법이 없는 모델로 다룹니다.
-- GPT 모델은 on-demand 모델 ID로 부를 수 없고 `us.`·`global.` 교차 리전 프로파일이나
-  애플리케이션 프로파일로만 부릅니다. 팩토리가 프로파일을 고르므로 설정에는 모델 ID를 그대로 씁니다.
-  GPT-6.3 Astra는 이 계정의 토큰 할당량이 0이라 호출할 수 없어, temperature·stopSequences 거부만
-  확인하고 나머지는 Astra 계열과 같다고 보고 등록했습니다.
-- 팩토리는 GPT 모델을 늘 `ChatBedrockConverse`로 만듭니다. InvokeModel 경로는 공급자별
-  네이티브 본문을 써야 하는데, 이 팩토리는 OpenAI 본문을 만들지 않습니다.
-- IAM은 `foundation-model/openai.*`를 함께 허용합니다(§18).
+Claude는 `thinking`과 `output_config.effort`를, GPT는 `reasoning.effort`를 받고 서로의 필드는 거부합니다. 호출은
+모두 Converse API로 합니다. Opus 5.6과 Fable은 계정의 데이터 보존 모드가 맞아야 응답합니다
+([operations.md](./operations.md)).
 
 ### `BedrockCrossRegionModelHelper`
 가능하면 모델 ID를 크로스 리전 추론 프로파일로 해석합니다. 먼저 `global.*`
@@ -796,25 +717,10 @@ Cost Explorer는 모델 단위로만 청구하는데, 필터링과 편집 순위
 방어적으로 처리합니다.
 
 ### `BedrockLanguageModelFactory`
-단일 클래스입니다. 생성자가 타임아웃(읽기 300초)과 커넥션 풀을 갖춘 boto3 `bedrock-runtime`
-클라이언트를 만듭니다. botocore 재시도는 끕니다. 재시도는 `llm_batching.retry_with_backoff`가 맡고, 두
-계층이 함께 재시도하면 멈춘 호출 하나가 시도마다 4 × 300초를 잡아먹습니다.
 
-`get_model`의 옵션(`temperature`, `max_tokens`, `enable_thinking`,
-`thinking_budget_tokens`, `effort`, `stage`)은 명시적인 키워드
-인자입니다. 철자가 틀린 옵션은 조용히 무시되지 않고 `TypeError`가 됩니다. `get_model`은
-(가능하면 크로스 리전인) 모델 ID를 해석하고, `ChatBedrockConverse`와 `ChatBedrock` 중
-무엇을 쓸지 정한 뒤 설정을 구성합니다. 온도(구세대에서 사고를 켜면 1.0으로 강제하고,
-신세대는 온도 자체를 생략), 검증된 `max_tokens`, 그리고 사고 설정까지. 사고는 모델 세대에
-따라 갈립니다. 구세대는 `_apply_budget_thinking`으로 명시적 예산을(예산은 `max_tokens`
-미만이 되도록 클램프), 신세대는 `_apply_adaptive_thinking`으로 적응형 형식을, GPT 모델은
-`reasoning.effort`를 적용합니다.
-
-어느 백엔드가 도는지가 **모든 파라미터의 위치**를 결정합니다(Converse는 최상위
-kwargs / `additional_model_request_fields`, ChatBedrock은 `model_kwargs` 아래).
-Converse가 필요한 조건은 크로스 리전 프로파일, 사고 활성, GPT 모델이고, 이를 묶은 하나의
-`use_converse` 플래그를 헬퍼들에 내려보냅니다. 프롬프트 캐시 표식도 백엔드마다 형식이 달라서,
-요약기는 `is_converse`로 만들어진 모델이 Converse인지 물어 프롬프트를 고릅니다(§9).
+`get_model`이 단계마다 쓸 채팅 모델을 만듭니다. 읽기 제한은 300초이고 botocore 재시도는 끕니다. 재시도는
+`llm_batching.py`가 맡고, 두 계층이 함께 재시도하면 멈춘 호출 하나가 시도마다 4 × 300초를 잡아먹습니다.
+`stage`는 사용량 로그에서 단계를 구분합니다. 청구서는 모델만 알기 때문입니다.
 
 ### `call_all`: 실행 전체가 나눠 쓰는 재시도 시간
 
@@ -842,9 +748,7 @@ Converse가 필요한 조건은 크로스 리전 프로파일, 사고 활성, GP
 판단합니다. Bedrock의 스로틀링과 서버 오류(`ThrottlingException`,
 `ServiceUnavailableException`, `ModelTimeoutException` 등), 연결 끊김과 시간 초과는
 재시도합니다. 그 밖의 `ValidationException`, `AccessDeniedException`, 코드 버그
-(`KeyError` 등)는 몇 번을 해도 같은 결과라 바로 실패시킵니다. 항목마다 백오프가 최대
-길어서, 영구 오류를 재시도하면 글마다 한 번씩 부르는 필터가 실행을 한 시간 넘게
-붙잡습니다. 형식이 깨진 출력(`OutputParserException`)도 재시도하지 않습니다. 복구
+(`KeyError` 등)는 몇 번을 해도 같은 결과라 바로 실패시킵니다. 영구 오류까지 재시도하면 그 주 실행이 재시도 시간을 다 쓰고도 실패합니다. 형식이 깨진 출력(`OutputParserException`)도 재시도하지 않습니다. 복구
 모델(`OutputFixingParser`)이 이미 한 번 고쳐 봤고, 재시도하면 요약 전체를 다시 생성합니다.
 원인 체인은 명시적 `__cause__`만 따라갑니다. 암묵적 `__context__`까지 보면, 복구 경로 안의
 버그가 처리 중이던 파싱 오류의 판정을 물려받아 재시도되기 때문입니다.
@@ -862,48 +766,7 @@ Converse가 필요한 조건은 크로스 리전 프로파일, 사고 활성, GP
 
 ---
 
-## 9. 프롬프트 & 프롬프트 캐싱 (`app/application/prompts/prompts.py`)
-
-### `BasePrompt`
-
-system/human 템플릿과 선언된 입력·출력 변수를 담는 frozen 데이터클래스입니다.
-`__post_init__`이 선언한 입력 변수가 정말 템플릿 안에 등장하는지 검증하고,
-`get_prompt(enable_prompt_cache)`가 LangChain `ChatPromptTemplate`을 만듭니다.
-
-### 프롬프트 캐싱
-
-프롬프트 캐싱은 프리픽스 매칭으로 동작합니다. 매번 바뀌는 `{post}`보다 **앞에 오는
-부분만** 캐시됩니다. 그런데 정적 루브릭은 human 템플릿에서 `{post}` **뒤에** 있습니다.
-
-그래서 프롬프트마다 `cache_split_marker`를 선언해 둡니다. 필터링은
-`EVALUATION PROCESS:`, 요약은 `CORE PRINCIPLES:`입니다. 캐싱이 켜져 있고
-마커가 있으면 `get_prompt`가 마커 이후의 정적 지시문을 system 프리픽스로 옮기고,
-매번 바뀌는 `{post}`만 human 메시지에 남깁니다.
-
-텍스트를 복제하지 않는 게 요점입니다. human 템플릿이 여전히 단일 출처이고, 빌드
-시점에만 둘로 쪼개집니다. 복제해 두면 한쪽만 고치는 사고가 반드시 생깁니다.
-
-두 Bedrock 백엔드는 서로 호환되지 않는 캐시 마커를 씁니다. `ChatBedrockConverse`는 끝에
-붙는 `{"cachePoint": {"type": "default"}}` 블록을 받고, `ChatBedrock`은 텍스트 블록의
-`cache_control: {ephemeral}`을 받습니다. 그래서 `get_prompt`는 실제로 실행될 백엔드에
-맞는 쪽 하나만 내보냅니다. `cachePoint` 블록이 `ChatBedrock` 요청의 system 콘텐츠에
-들어가면 요청을 빌드하는 순간 `ValueError("System message content item must be type
-'text'")`로 죽습니다. `Summarizer`는 실제로 만들어진 LLM 인스턴스의 타입을 보고 알맞은
-플래그를 넘깁니다.
-
-**캐싱은 적중이 가능할 때만 켭니다.** 캐시 항목은 응답이 완료된 뒤에야 생기므로, 동시에
-출발한 요청은 전부 냉 캐시에서 시작합니다. 다이제스트는 주간이라 다음 실행까지 캐시 항목이
-살아 있을 수도 없습니다. 그래서 요약 단계는 `Summarizer._cache_can_hit`이 참일 때만, 즉
-`max_posts`가 없거나 `max_concurrency`보다 클 때만 캐싱합니다. 배치 전체가 한 파도에
-들어가면 모든 호출이 쓰기 할증(정상 입력의 1.25배)만 내기 때문입니다. 숫자를 박아 넣지 않고
-설정에서 유도하므로, `max_posts`를 올리면 캐싱이 저절로 다시 켜집니다. 필터링은 수집된 글
-전부를 청크로 나눠 돌기 때문에 뒤쪽 청크가 앞쪽이 쓴 캐시를 읽습니다. 배포된 설정에서는
-요약 캐싱이 꺼지고, 필터 모델(GPT 계열)은 캐시 지점 없이 Bedrock의 암묵적 캐시만 씁니다.
-
-캐싱은 모델의 `supports_prompt_caching` 역량을 보고 켭니다. 정적 프리픽스 안에 매번
-바뀌는 값이 들어가면 호출마다 캐시가 깨지므로, 토픽 목록처럼 한 실행 동안 고정된
-변수는 마커 앞(human)에 둡니다. 루브릭 안의 "listed above" 같은 방향 표현도 위치에
-의존하지 않게 씁니다. 프리픽스로 옮겨지면 위아래가 뒤바뀌기 때문입니다.
+## 9. 프롬프트 (`app/application/prompts/prompts.py`)
 
 ### `FilteringPrompt`
 
@@ -950,17 +813,15 @@ prod의 포함 주제는 "새로 출시된 AWS AI 서비스·기능·모델의 �
 나란히 봐야 의미가 있습니다. 채점은 운영 필터 경로(`_filter_posts`)를 그대로 쓰는 실제 Bedrock
 호출이라 비용이 듭니다.
 
-필터 단계의 사고는 꺼 둡니다(`filtering_enable_thinking` 기본 False, 템플릿과 배포 설정도
-False). 점수·사유만 내는 답에 사고 토큰을 쓸 이유가 없고, 사고를 켜도 점수가 더 안정되지
-않기 때문입니다. Claude 5 세대는 `thinking` 필드를 빼는 것만으로는 사고가 꺼지지 않으므로,
-팩토리가 `thinking_off_type`을 실제로 보냅니다(§8).
+필터에는 사고를 요청하지 않습니다. 점수·사유만 내는 답에 사고 토큰을 쓸 이유가 없고, 사고를 켜도 점수가
+더 안정되지 않기 때문입니다.
 
-**필터 모델은 GPT-6.2 Sol입니다.** 루브릭은 같은 콘텐츠가 매번 같은 점수를 받아야 한다고
+**필터 모델은 가장 덜 흔들리는 것으로 고릅니다.** 루브릭은 같은 콘텐츠가 매번 같은 점수를 받아야 한다고
 말하는데, Claude 5 세대와 GPT 모델 모두 샘플링 파라미터를 받지 않아 그리디 디코딩을 요청할 수
 없습니다. 그래서 모델은 같은 실제 후보를 두 번 채점했을 때 `min_score`를 넘나드는 글이 가장 적은
 쪽으로 고릅니다. GPT 계열은 Sonnet 5.5보다 훨씬 덜 흔들렸고, GPT-6.2 Sol은 GPT-6.1 Sol보다 덜
-흔들리면서 출력 토큰도 적었습니다(측정 기록은 `decisions.md`). 필터 호출에는 캐시 지점을 넣지 않습니다.
-넣어도 Bedrock의 암묵적 캐시보다 더 읽히는 것이 없었기 때문입니다. 다른 모델로 바꾸기 전에는
+흔들리면서 출력 토큰도 적었습니다(측정 기록은 `decisions.md`). 프롬프트 캐싱은 쓰지
+않습니다. 필터 모델은 암묵적 캐시보다 더 얻는 것이 없었고, 요약은 한 번에 다 불러 캐시를 읽을 호출이 없습니다. 다른 모델로 바꾸기 전에는
 `scripts/replay_filter.py score --model <id>`로 설정을 건드리지 않고 실제 후보를 채점해
 라인업과 흔들림을 비교하세요.
 
@@ -1175,7 +1036,7 @@ False). 점수·사유만 내는 답에 사고 토큰을 쓸 이유가 없고, �
 
 ### 필터에는 마크업이 아니라 본문만 보냅니다
 
-`filter_on_visible_text`가 기본 True입니다. 필터가 판정하는 건 주제 적합성과 품질 등급이고
+필터가 판정하는 건 주제 적합성과 품질 등급이고
 그 정보는 산문에 있습니다. 원시 HTML을 보내면 필터 입력 토큰의 대부분이 내비게이션 바와 인라인
 스타일과 스크립트이고, 필터링이 이 파이프라인 Bedrock 비용의 가장 큰 몫이라 그대로 청구서가
 됩니다(실측 효과는 `decisions.md`).
@@ -1186,7 +1047,7 @@ False). 점수·사유만 내는 답에 사고 토큰을 쓸 이유가 없고, �
 프롬프트가 그것들을 명시적으로 요구하기 때문입니다. 그래서 HTML을 받습니다. 다만
 그 마크업의 대부분은 기사가 아닙니다.
 
-`summarize_on_cleaned_html`(기본 True)이 `content_html()`로 그 부분을 걷어냅니다.
+`content_html()`이 그 부분을 걷어냅니다.
 `NON_CONTENT_TAGS`(`script`·`style`·`svg`·`iframe`·`form`·`nav`·`footer`·`template`)를
 제거하고, 속성은 `CONTENT_ATTRIBUTES`(`src`·`href`·`alt`·`srcset`·`colspan`·`rowspan`)만
 남깁니다. `<pre>`·`<table>`·기사 `<img>`는 전부 남습니다. 정리 중 예외가 나면
@@ -1314,8 +1175,7 @@ Haiku 5.5, `scripts/put_inference_profiles.py`도 이 기본값을 읽어 같은
 검토 체인(`SummaryReviewPrompt`)과 `EditorialRanker`를 더합니다. 아래는 앞의 두 체인입니다. 필터는 `prompt | llm |
 HTMLTagOutputParser`이고, 요약기는 `prompt | llm |
 OutputFixingParser(HTMLTagOutputParser)`입니다. 요약기 쪽에 붙은 복구 모델은 저렴한
-Haiku이고, 형식이 깨진 출력을 복구하는 역할만 합니다. 프롬프트 캐싱은 모델이 지원하고
-적중이 가능할 때만 켭니다(§9).
+Haiku이고, 형식이 깨진 출력을 복구하는 역할만 합니다.
 
 ### 출력 품질 루브릭
 
@@ -2105,20 +1965,6 @@ Dependabot(`.github/dependabot.yml`)이 매주 월요일 github-actions 업데�
 ---
 
 ## 23. 알려진 한계 & 향후 과제
-
-- **Claude 호출의 `cache_write`는 0으로 찍혀도 캐시가 안 써졌다는 뜻이 아닙니다.**
-  `ChatBedrockConverse`가 Claude 응답의 `cache_creation`을 보고하지 않아서 `TokenUsageLogger`가
-  0을 찍습니다. 캐시가 도는지는 `cache_read`로 판단하세요. 필터링의 첫 청크는 냉 캐시라 read가
-  0이고, 이후 청크에서 read가 찍히면 정상입니다.
-- **GPT 필터 호출의 `cache_write`는 입력 토큰과 거의 같게 찍히지만 할증은 아닙니다.** 필터 호출은
-  캐시 지점을 보내지 않고, Bedrock이 프롬프트를 자동으로 캐시해 그 양을 `cache_write`로 보고합니다.
-  실제 필터 프롬프트에서는 같은 글을 다시 채점할 때만 읽혔고, 루브릭이 같아도 글 본문이 다르면
-  읽지 못했습니다. 캐시 지점을 넣은 요청도 암묵적 캐시와 읽힌 양이 같았습니다(측정 기록은
-  `decisions.md`). 그래서 캐시 지점을 넣거나 필터 프롬프트의 배치를 바꿔도 비용은 줄지 않습니다. Cost Explorer에는 이 모델의 일반 입력 사용 유형이 따로 없고 입력 전부가 cache-write로
-  잡히므로, 이 값은 입력 단가 그대로로 봅니다(추정).
-- **요약 단계의 프롬프트 캐싱은 꺼져 있습니다.** 요약 배치는 동시성보다 작아 모든 호출이 냉
-  캐시에서 출발하고 주간 실행은 캐시 수명을 넘습니다. 적중이 가능할 때만 켜지므로(§9) 쓰기
-  할증을 헛되게 내지는 않습니다.
 - **저빈도 소스**(예: `eugeneyan.com`)는 게시 주기가 낮아 자주 `EMPTY`로 나타납니다. 제거
   대상이 아니라 관찰 대상입니다.
 - **필터링 점수가 완전히 재현되지는 않습니다.** GPT-6.2 Sol도 temperature를 받지 않아, 같은
@@ -2147,8 +1993,7 @@ Dependabot(`.github/dependabot.yml`)이 매주 월요일 github-actions 업데�
   하나를 위해 실행 간 상태를 들이는 건 값이 맞지 않습니다.
 - **`content_html()`의 정리 목록은 태그 이름 기반입니다.** 사이트가 본문을 예상 밖의
   컨테이너에 넣으면 잘못 지울 수 있습니다(`noscript`를 목록에서 뺀 이유가 이것입니다, §10).
-  그래서 `<pre>`·`<table>`·`<img>` 보존을 테스트로 고정했고,
-  `summarize_on_cleaned_html: False`로 원본 HTML로 되돌릴 수 있게 두었습니다.
+  그래서 `<pre>`·`<table>`·`<img>` 보존을 테스트로 고정했습니다.
 - **이미지 변환 경로는 배포된 두 스테이지에서 모두 꺼져 있습니다.** `convert_to_images`가
   dev·prod 모두 `False`인데, Batch 이미지는 이 경로를 위해 `google-chrome-stable`과
   `xvfb`, 폰트를 설치하고 런타임 요구도 2 vCPU / 2 GiB로 올려 둡니다. 켜면 바로 쓸 수 있는 기능이니 죽은 코드는 아니지만,

@@ -317,6 +317,14 @@
   `aws_review`로 바꿨습니다. 바꾼 직후 Opus 5.6, Fable 5.1, Fable 5.2가 모두 응답했습니다. 세 모델 모두
   `disabled`, `between_tools`, `temperature`를 거부해, 추정으로 등록했던 계약이 맞았습니다.
 
+- **2027-01-02** 모델 23개의 등록 항목을 규약 일곱 가지와 한 줄짜리 목록으로 바꾸고, 쓰이지 않던 경로를
+  지웠습니다. 60일 로그의 호출 595건이 모두 Converse였고 InvokeModel은 프로파일 목록 조회가 실패할 때만 쓰였습니다.
+  프롬프트 캐싱은 어느 스테이지에서도 켜지지 않았습니다. 두 스테이지 모두 값이 같던 설정(`use_filtering`,
+  `filter_on_visible_text`, `summarize_on_cleaned_html`, 사고 예산, 요약 출력 상한)도 없앴습니다. 정리 전후로
+  모든 모델의 요청 552가지를 비교해 같음을 확인했고, 달라진 것은 근거를 찾지 못한 `"\n\nHuman:"` 중단 문자열뿐입니다.
+- **2027-01-02** 기본 모델의 이름은 `config-template.yaml`에만 적습니다. Sonnet 5.6으로 바꿀 때 파일 17개를
+  고쳤고 그러고도 README 두 곳을 놓쳤습니다.
+
 ## 재시도와 배치 처리 (현 `app/application/llm_batching.py`)
 
 - `retry_with_backoff`가 조건 없이 모두 재시도해서, 설정 하나가 잘못되면 글 하나당 최대 5회·약
