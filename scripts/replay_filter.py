@@ -121,10 +121,10 @@ def score(
     import boto3
 
     from app.adapters.bedrock import BedrockLanguageModelFactory
-    from app.adapters.http import probe_email_image
-    from app.application.summarize import Summarizer, SummarizerSettings
+    from app.application.llm_batching import retry_deadline
+    from app.application.select import PostSelector
     from app.domain.post import Post
-    from app.domain.summary import MODEL_FAILURE_PREFIXES
+    from app.domain.summary import MODEL_FAILURE_PREFIXES, SummarizationOptions
 
     config = _config(stage)
     candidates = json.loads(_candidates_path(stage).read_text(encoding="utf-8"))
@@ -133,13 +133,12 @@ def score(
         topics = []
     elif variant == "shuffled":
         topics = topics[::-1]
-    settings = SummarizerSettings.model_validate(
+    settings = SummarizationOptions.model_validate(
         config.summarization.model_dump()
         | {
-            "min_content_length": config.scraping.min_content_length,
             "included_topics": topics,
-            # Every scored post then lands in filtered_out_posts WITH its reason,
-            # which a passing post would not carry.
+            # Every scored post then comes back WITH its reason, which a passing
+            # post would not carry.
             "min_score": 1.0,
         }
         | ({"filtering_model_id": model} if model else {})
@@ -150,10 +149,11 @@ def score(
         profile_name=(profile if profile is not None else config.resources.profile_name)
         or None,
     )
-    summarizer = Summarizer(
+    selector = PostSelector(
         BedrockLanguageModelFactory(boto_session=session),
         settings,
-        probe_email_image,
+        min_content_length=config.scraping.min_content_length,
+        give_up_at=retry_deadline(),
     )
     posts = [
         Post(
@@ -165,7 +165,7 @@ def score(
         )
         for c in candidates
     ]
-    summarizer._filter_posts(posts)
+    _, dropped = selector.qualify(posts)
     results = [
         {
             "link": post.link,
@@ -174,7 +174,7 @@ def score(
             "product": post.product,
             "impact": post.impact,
         }
-        for post, reason in summarizer.filtered_out_posts
+        for post, reason in dropped
     ]
     failed = sum(r["score"] is None for r in results)
     path = _scores_path(stage, label, variant)
@@ -227,11 +227,10 @@ def _lineup(
 
 
 def compare(stage: str, before: str, after: str) -> int:
-    from app.application.summarize import SummarizerSettings
     from scripts.filter_metrics import band_of_score, is_anchor
 
     config = _config(stage)
-    settings = SummarizerSettings.model_validate(config.summarization.model_dump())
+    settings = config.summarization
     # The pipeline's own INFO lines (a line-up log per week) would bury the report.
     logging.getLogger("app").setLevel(logging.WARNING)
     candidates = json.loads(_candidates_path(stage).read_text(encoding="utf-8"))

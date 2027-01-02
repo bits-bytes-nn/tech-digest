@@ -37,7 +37,7 @@ from botocore.exceptions import ClientError
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from app.adapters.bedrock import MODEL_CONTRACTS, BedrockCrossRegionModelHelper
-from app.application.summarize import SummarizerSettings
+from app.application.write import FIXING_MODEL_ID
 from app.domain.constants import EnvVars, LanguageModelId
 from app.logger import logger
 
@@ -46,7 +46,7 @@ def _configured_models(config) -> dict[LanguageModelId, str]:
     """Every model this deployment can invoke, with the setting that selects it.
 
     A profile is only worth creating for models actually in use — the registry
-    carries many that are not. ``fixing_model_id`` is included because the
+    carries many that are not. ``FIXING_MODEL_ID`` is included because the
     output-repair model is invoked on malformed summaries and its spend would
     otherwise be untagged.
     """
@@ -56,14 +56,8 @@ def _configured_models(config) -> dict[LanguageModelId, str]:
         ("summarization.filtering_model_id", summarization.filtering_model_id),
         ("summarization.summarization_model_id", summarization.summarization_model_id),
         ("summarization.greeting_model_id", summarization.greeting_model_id),
-        # The output-fixing model. NOT a config key — ``Summarization`` has no
-        # ``fixing_model_id`` field, so this reads the Summarizer's own default.
-        # Labelled as such rather than as "summarization.fixing_model_id", which
-        # named a setting nobody can actually set.
-        (
-            "Summarizer default (output-fixing)",
-            SummarizerSettings.model_fields["fixing_model_id"].default,
-        ),
+        # Not a setting, so it is not labelled as one.
+        ("output-fixing (app.application.write)", FIXING_MODEL_ID),
     ):
         if model is not None:
             wanted.setdefault(model, []).append(setting)

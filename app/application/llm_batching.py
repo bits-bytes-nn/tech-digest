@@ -1,7 +1,6 @@
 """LLM call plumbing shared by the services: concurrent calls with one retry budget,
 the retry policy, and the tag parser for model output."""
 
-import functools
 import itertools
 import logging
 import random
@@ -113,6 +112,11 @@ def retry_with_backoff(
 # The rest of the 90-minute Batch attempt covers a last round in which every call of a
 # 50-post week hangs: ten waves of five calls, five minutes each.
 RETRY_BUDGET_SECONDS: int = 35 * 60
+
+
+def retry_deadline() -> float:
+    """When a run whose model calls start now stops retrying them."""
+    return time.monotonic() + RETRY_BUDGET_SECONDS
 
 
 def call_all(
@@ -243,22 +247,3 @@ class HTMLTagOutputParser(BaseOutputParser):
     @property
     def _type(self) -> str:
         return "html_tag_output_parser"
-
-
-def measure_execution_time(func: Callable) -> Callable:
-    """Log how long a (synchronous) call took."""
-
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        start_time = time.time()
-        result = func(*args, **kwargs)
-        execution_time = time.time() - start_time
-        logger.info(
-            "'%s' execution time: %.2fs (%.2fmin)",
-            func.__name__,
-            execution_time,
-            execution_time / 60,
-        )
-        return result
-
-    return wrapper

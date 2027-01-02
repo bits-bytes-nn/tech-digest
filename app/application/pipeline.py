@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 
 from app.application.delivery import TEST_RUN_PREFIX
 from app.application.greet import Greeter
+from app.application.llm_batching import retry_deadline
 from app.application.ports import (
     ChatModelProvider,
     ImageProbe,
@@ -21,8 +22,9 @@ from app.application.ports import (
     ObjectStore,
     PostSource,
 )
-from app.application.summarize import Summarizer, SummarizerSettings
+from app.application.select import PostSelector
 from app.application.title_case import TitleCaser
+from app.application.write import SummaryWriter
 from app.configs import Config
 from app.domain.constants import LocalPaths, S3Paths
 from app.domain.crawl import CrawlReport
@@ -64,30 +66,64 @@ def fetch_and_filter_posts(
     logger.info("Posts: %s", [post.title for post in posts])
     logger.debug(pformat(posts))
 
-    # Config -> settings translation lives here rather than in the Summarizer,
-    # which takes validated settings and never reads the config itself.
-    # Field names match the `summarization` config section, so the whole section
-    # maps across without restating every key; extras are ignored by pydantic.
-    summarizer = Summarizer(
-        models(),
-        SummarizerSettings.model_validate(
-            config.summarization.model_dump()
-            | {
-                "min_content_length": config.scraping.min_content_length,
-            }
+    provider = models()
+    give_up_at = retry_deadline()
+    written, dropped = select_and_write(
+        posts,
+        PostSelector(
+            provider,
+            config.summarization,
+            min_content_length=config.scraping.min_content_length,
+            give_up_at=give_up_at,
         ),
-        image_probe,
+        SummaryWriter(
+            provider, config.summarization, image_probe, give_up_at=give_up_at
+        ),
     )
+    logger.info("Summarized %d posts: %s", len(written), [p.title for p in written])
+    return written, date_suffix, dropped, crawl_report
 
-    # The score-rank and max_posts cap are applied inside process_posts BEFORE
-    # summarization, so we never pay to summarize posts that get discarded.
-    filtered_posts = summarizer.process_posts(posts)
 
-    logger.info("Successfully summarized %d posts", len(filtered_posts))
-    logger.info("Filtered posts: %s", [post.title for post in filtered_posts])
-    logger.debug(pformat(filtered_posts))
+# How many times failed summaries may be replaced by the next-ranked posts. Bounded so
+# that a systematic failure (a rejected request shape) costs a few extra calls, not one
+# per qualifying post.
+MAX_BACKFILL_ROUNDS: Final[int] = 2
 
-    return filtered_posts, date_suffix, summarizer.filtered_out_posts, crawl_report
+
+def select_and_write(
+    posts: list[Post], selector: PostSelector, writer: SummaryWriter
+) -> tuple[list[Post], list[tuple[Post, str]]]:
+    """The issue's posts in order, each with its summary, and the others with the reason.
+
+    Only the line-up is summarized, since that is the expensive step. A post whose
+    summary failed gives its place to the next-ranked one: the line-up is chosen again
+    without it, so the source and product caps still hold.
+    """
+    pool, dropped = selector.qualify(posts)
+    if not pool:
+        logger.warning("No post qualified for the issue.")
+        return [], dropped
+    written: set[str] = set()
+    lineup = selector.line_up(pool)
+    for rounds_left in range(MAX_BACKFILL_ROUNDS, -1, -1):
+        done, failed = writer.write([p for p in lineup if p.link not in written])
+        written |= {p.link for p in done}
+        dropped += failed
+        if not failed:
+            break
+        lost = {post.link for post, _ in failed}
+        if not rounds_left:
+            logger.warning(
+                "%d summary failure(s) left after %d backfill round(s); the issue "
+                "ships short.",
+                len(lost),
+                MAX_BACKFILL_ROUNDS,
+            )
+            break
+        logger.warning("%d summary failure(s); refilling the line-up.", len(lost))
+        pool = [p for p in pool if p.link not in lost]
+        lineup = selector.refill(pool)
+    return [p for p in lineup if p.link in written], dropped
 
 
 def process_posts_and_create_newsletter(
