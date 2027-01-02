@@ -171,6 +171,9 @@ def test_a_failed_run_is_not_retried_but_an_infrastructure_death_is(template):
 def test_the_job_runs_the_app_package(template):
     [job_definition] = _resources(template, "AWS::Batch::JobDefinition")
     command = job_definition["Properties"]["ContainerProperties"]["Command"]
+    # Without an init, a terminated job goes on mailing for 30 seconds.
+    container = job_definition["Properties"]["ContainerProperties"]
+    assert container["LinuxParameters"]["InitProcessEnabled"] is True
     assert command[:3] == ["python", "-m", "app.main"]
 
 

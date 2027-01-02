@@ -185,7 +185,8 @@ def two_runs_at_once_do_not_mail_the_list_twice() -> None:
         assert codes == [0, 1] and len(sent) <= len(readers) + 1, (codes, sent)
         failed = "[tech-digest] Newsletter Delivery — FAILED"
         assert _alert_names(world) == [failed]
-    assert len({_parts(raw)[1]["text/html"] for _, raw in world.mails}) == 1
+    bodies = {_parts(raw)[1]["text/html"] for _, raw in world.mails}
+    assert bodies == {world.objects[ARCHIVE].decode()}, "one issue, the stored one"
 
 
 def a_broken_line_in_the_list_is_reported() -> None:
@@ -196,6 +197,13 @@ def a_broken_line_in_the_list_is_reported() -> None:
     assert "1 in the recipients file" in world.alerts[0][1]
 
 
+def an_issue_that_s3_refuses_goes_out_and_is_reported() -> None:
+    with World(_articles(), READERS, denied_keys={ARCHIVE}) as world:
+        code, log = _run(world)
+    assert code == 0 and [to for to, _ in world.mails] == READERS, log[-3000:]
+    assert _alert_names(world) == ["[tech-digest] Newsletter Archive — ALERT"]
+
+
 def a_week_without_posts_is_reported() -> None:
     with World(_articles(), READERS) as world:
         code, log = _run(world, feeds=("/quiet",))
@@ -204,12 +212,14 @@ def a_week_without_posts_is_reported() -> None:
 
 
 def a_test_send_leaves_no_trace_on_the_issue() -> None:
-    with World(_articles(), READERS) as world:
+    archive = ARCHIVE.replace("newsletters/", "newsletters/tests/")
+    with World(_articles(), READERS, denied_keys={archive}) as world:
         code, log = _run(world, "--recipients", "me@example.com")
     assert code == 0, log[-3000:]
     assert [to for to, _ in world.mails] == ["me@example.com"]
     assert LEDGER not in world.objects and ARCHIVE not in world.objects
     assert "RUN_STARTED" not in log
+    assert not world.alerts, "nothing about the issue went wrong"
 
 
 # The mail at two widths, as frames of one page, with what the browser laid out. Frames,
@@ -271,6 +281,7 @@ SCENARIOS = (
     a_rerun_sends_the_same_issue_to_the_readers_still_owed,
     two_runs_at_once_do_not_mail_the_list_twice,
     a_broken_line_in_the_list_is_reported,
+    an_issue_that_s3_refuses_goes_out_and_is_reported,
     a_week_without_posts_is_reported,
     a_test_send_leaves_no_trace_on_the_issue,
     the_mail_fits_a_phone_and_a_desktop,

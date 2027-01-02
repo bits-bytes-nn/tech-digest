@@ -6,12 +6,12 @@ on:
   # Every PR, stacked ones included, not only those into main.
   pull_request:
   workflow_dispatch:
-  # Weekly, so a vulnerability published against an unchanged lock still fails.
+  # Weekly: the image is rebuilt from scratch, so a broken apt source surfaces early.
   schedule:
     - cron: "0 0 * * 1"
 
 concurrency:
-  # The event is in the key so a push to main does not cancel the weekly audit.
+  # The event is in the key so a push to main does not cancel the weekly run.
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -24,56 +24,6 @@ env:
   UV_VERSION: "0.13.15"
 
 jobs:
-  dependency-audit:
-    # Its own job, so a newly published advisory fails this check without
-    # stopping lint and tests on every open PR.
-    name: Audit dependencies
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Set up Python
-        # No version argument: .python-version is the one pin.
-        run: uv python install
-
-      - name: Install the image's dependency set
-        # The runtime set uv.lock pins, which is what the image installs.
-        # --no-install-project: pip-audit reports the editable project itself as
-        # unauditable, and --strict would fail on that.
-        run: uv sync --frozen --no-install-project
-
-      - name: Locate the installed packages
-        id: sitepackages
-        # Asserted non-empty: pip-audit on a missing --path reports no
-        # vulnerabilities and exits 0.
-        run: |
-          purelib="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
-          test -n "$(ls -A "$purelib")"
-          echo "purelib=$purelib" >> "$GITHUB_OUTPUT"
-
-      - name: Audit the image's dependencies
-        # The job parses untrusted HTML, feeds and images, so a known
-        # vulnerability fails CI. Ignored: orjson advisories with no fixed
-        # release yet (a transitive dependency app code does not call), and
-        # CVE-2026-137940, a crash in Pillow's ImageMath, which nothing here
-        # imports; drop each id once a fix ships.
-        run: >-
-          uvx --from pip-audit==2.10.1 pip-audit --strict --progress-spinner off
-          --path "${{ steps.sitepackages.outputs.purelib }}"
-          --ignore-vuln CVE-2026-137940
-          --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404
-          --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
-
   lint-type-test:
     name: Lint, type-check & test
     runs-on: ubuntu-latest

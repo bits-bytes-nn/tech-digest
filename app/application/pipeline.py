@@ -132,9 +132,10 @@ def process_posts_and_create_newsletter(
     make_builder: Callable[[Path], NewsletterBuilderPort],
     root_dir: Path,
     test_run: bool = False,
-) -> Path:
+) -> tuple[Path, bool]:
     """Build the issue and store it: once and for all, or, for a test send, under
-    ``tests/``, where it cannot be taken for the issue.
+    ``tests/``, where it cannot be taken for the issue. Returns its file and whether it
+    was stored.
 
     Raises:
         ObjectChanged: Another run stored this issue first; that one is the issue.
@@ -152,7 +153,7 @@ def process_posts_and_create_newsletter(
     )
     suffix = f"/{TEST_RUN_PREFIX}" if test_run else ""
     prefix = (config.resources.s3_prefix or "").strip("/")
-    store.upload(
+    stored = store.upload(
         newsletter_path,
         prefix=f"{prefix}/{S3Paths.NEWSLETTERS.value}{suffix}",
         new=not test_run,
@@ -162,7 +163,7 @@ def process_posts_and_create_newsletter(
             outputs_dir / LocalPaths.ARTICLES_DIR.value / name,
             prefix=f"{prefix}/{S3Paths.ARTICLES.value}{suffix}",
         )
-    return newsletter_path
+    return newsletter_path, stored
 
 
 def log_run_summary(

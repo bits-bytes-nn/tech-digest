@@ -163,14 +163,17 @@ newsletter:
 
 ### 첫 배포
 
-[uv](https://docs.astral.sh/uv/), Docker, Node.js와 AWS 계정이 필요합니다. 계정에서는 다음을 준비합니다.
+[uv](https://docs.astral.sh/uv/), Docker, Node.js, 로그인한 GitHub CLI(`gh`), S3 버킷이 있는 AWS 계정이
+필요합니다.
 
-1. S3 버킷을 만들고, 앱 리전에서 `npx aws-cdk@2.1139.0 bootstrap`을 한 번 실행합니다.
-2. Amazon SES에서 발신 주소나 그 도메인을 검증합니다. 새 SES 계정은 샌드박스라서 프로덕션
+1. stage 설정을 채웁니다([설정](#설정)). `profile_name`은 로컬 스크립트가 쓰는 AWS 프로파일입니다.
+   `vpc_id`와 `subnet_ids`를 비우면 스택이 VPC와 NAT 게이트웨이를 만들고, NAT는 시간 단위로
+   과금됩니다.
+2. 계정과 리전마다 한 번
+   `CONFIG_FILE_SUFFIX=<stage> npx aws-cdk@2.1139.0 bootstrap --profile <aws-profile>`을 실행합니다.
+3. Amazon SES에서 발신 주소나 그 도메인을 검증합니다. 새 SES 계정은 샌드박스라서 프로덕션
    액세스를 신청하기 전에는 검증한 주소로만 보냅니다.
-3. Bedrock 리전에서 설정한 모델 세 개의 사용 권한을 얻습니다.
-4. stage 설정을 채웁니다([설정](#설정)). `vpc_id`를 비우면 스택이 VPC와 NAT 게이트웨이를 만들고,
-   NAT는 시간 단위로 과금됩니다.
+4. Bedrock 리전에서 설정한 모델 세 개의 사용 권한을 얻습니다.
 5. 아래대로 배포한 뒤, 발신 주소로 온 SNS 구독 확인 메일을 승인합니다. 그 전에는 알림이 오지
    않습니다.
 6. 독자 주소를 한 줄에 하나씩 적어
@@ -252,9 +255,9 @@ uv run python scripts/replay_filter.py compare --stage prod before after
 
 의존성은 `pyproject.toml` 한 곳에 선언합니다. `uv.lock`이 버전을 고정하고, 이미지는 그 내보내기인
 `app/requirements.lock`(해시 포함)을 설치합니다. CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간
-일정에서 `make check`, 의존성 감사, `cdk synth`, 오프라인 임포트 검사를 포함한 Docker 빌드,
-gitleaks 검사를 실행합니다([`ci.yml`](./.github/workflows/ci.yml)). `workflow-lint.yml`은
-actionlint를 돌립니다.
+일정에서 `make check`, `cdk synth`, 오프라인 임포트 검사를 포함한 Docker 빌드,
+gitleaks 검사를 실행합니다([`ci.yml`](./.github/workflows/ci.yml)). `audit.yml`은
+의존성의 알려진 취약점을 검사하고, `workflow-lint.yml`은 actionlint를 돌립니다.
 
 ---
 

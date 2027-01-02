@@ -81,3 +81,38 @@ def test_text_already_in_the_summary_field_cannot_fake_success():
     w.drafter = _Drafts(failing={"p0"})  # type: ignore[assignment]
     s = selector([{"score": "0.9", "reason": "r"}])
     assert select_and_write([post], s, w)[0] == []
+
+
+def test_the_caps_of_the_config_reach_the_line_up():
+    def titles(**caps) -> list[str]:
+        posts = [make_post(f"p{i}", content=f"p{i}|본문") for i in range(3)]
+        for post, source in zip(posts, ("aws", "aws", "meta"), strict=True):
+            post.source = source
+        answers = [
+            {"score": score, "reason": "r", "product": product}
+            for score, product in (("0.9", "EKS"), ("0.8", "EKS"), ("0.7", "Bedrock"))
+        ]
+        w = writer()
+        w.drafter = _Drafts()  # type: ignore[assignment]
+        return _titles(select_and_write(posts, selector(answers, **caps), w)[0])
+
+    assert titles(max_posts=2) == ["p0", "p1"]
+    assert titles(max_posts=2, max_per_source=1) == ["p0", "p2"]
+    assert titles(max_posts=2, max_per_product=1) == ["p0", "p2"]
+
+
+def test_the_editorial_ranking_decides_the_last_place():
+    class _LastFirst:
+        def rank(self, posts, _topics, _slots) -> bool:
+            for place, post in enumerate(posts):
+                post.editorial_rank = place + 1
+            return True
+
+    posts = [make_post(f"p{i}", content=f"p{i}|본문") for i in range(3)]
+    s = selector([{"score": "0.9", "reason": "r"}] * 3, max_posts=1)
+    unranked = s.refill(s.qualify(posts)[0])
+    s.ranker = _LastFirst()  # type: ignore[assignment]
+    w = writer()
+    w.drafter = _Drafts()  # type: ignore[assignment]
+    written, _ = select_and_write(posts, s, w)
+    assert _titles(written) != _titles(unranked)

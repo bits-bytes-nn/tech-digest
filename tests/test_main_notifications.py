@@ -984,7 +984,9 @@ class TestDeliveryAlertsFromTheHandler:
             lambda *a, **k: ([post], "2026-10-10", [], CrawlReport()),
         )
         monkeypatch.setattr(
-            main, "process_posts_and_create_newsletter", lambda *a, **k: newsletter
+            main,
+            "process_posts_and_create_newsletter",
+            lambda *a, **k: (newsletter, True),
         )
         monkeypatch.setattr(main, "process_newsletter_emails", lambda *a: outcome)
         assert main.handler({}, None)["statusCode"] == 200

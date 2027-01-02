@@ -70,18 +70,22 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
    옛 설정 파일이 없으면 그 커밋의 이미지에서 꺼냅니다. 이미지에는 `/srv/app/configs/`에 들어 있습니다.
 3. 위의 배포 3번과 5번을 그대로 합니다. `make deploy`가 없던 커밋이면 2번 명령의 `diff`를 `deploy`로 바꿔 씁니다.
 
-나쁜 배포를 발송 시각 전에 고칠 수 없으면 스케줄을 먼저 끕니다. 이미 시작했으면 잡을 끝냅니다. 고친 뒤
-스케줄을 다시 켜고 [놓친 호를 보냅니다](#발송).
+나쁜 배포를 발송 시각 전에 고칠 수 없으면 스케줄을 먼저 끕니다. 이미 시작했으면 잡을 끝냅니다. 고쳐서
+배포한 뒤 스케줄을 다시 켜고 [호를 보냅니다](#발송). 멈춘 잡이 이미 호를 만들었을 수 있으므로, 그 절의 표에서
+"호의 내용이 잘못됨"을 따릅니다. 보관본을 지우지 않으면 **고치기 전 호**가 나갑니다.
 
 ```bash
 aws events disable-rule --name tech-digest-<stage>-batch --region ap-northeast-2 --profile <profile>
 aws batch terminate-job --job-id <id> --reason "bad deploy" --region ap-northeast-2 --profile <profile>
+aws events enable-rule --name tech-digest-<stage>-batch --region ap-northeast-2 --profile <profile>
 ```
 
 ### 모델에 장애가 났을 때
 
 `Empty Digest`나 `Model Failures`의 사유가 모델 호출 실패이고 오래갈 것 같으면, stage 설정의 모델 ID를
-`app/domain/constants.py`의 `LanguageModelId` 가운데 다른 것으로 바꿔 배포하고 놓친 호를 보냅니다.
+`app/domain/constants.py`의 `LanguageModelId` 가운데 다른 것으로 바꿔 배포합니다. `Empty Digest`였다면 호가
+나가지 않았으므로 이어서 [호를 보냅니다](#발송). `Model Failures`는 이미 나간 호에서 일부 글이 빠졌다는
+뜻이라 다시 보낼 것이 없습니다.
 
 ### 실행 누락 경보를 처음 만들 때
 
@@ -97,7 +101,7 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 ## 알람과 대응
 
 앱 알림(`Crawl Health`, `Empty Digest`, `Model Failures`, `Newsletter Clipped`, `No Recipients`,
-`Newsletter Delivery`)의 발동 조건은 [design.md의 SNS 알림](./design.md#sns-알림)이 정본입니다. 모두
+`Newsletter Archive`, `Newsletter Delivery`)의 발동 조건은 [design.md의 SNS 알림](./design.md#sns-알림)이 정본입니다. 모두
 같은 SNS 토픽으로 오고, 정상 실행에서는 아무 알림도 오지 않습니다.
 
 | 경보 | 뜻 | 확인할 것 |
@@ -127,24 +131,39 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 
 ### 발송
 
-- **정기 발송을 놓쳤을 때:** 원래 발행일을 주고 수신자 없이 돌립니다. 날짜를 빼면 수집 기간과 원장이
-  오늘 날짜로 바뀝니다. 일부에게만 나간 호도 같은 명령으로 마칩니다. 원장이 이미 받은 사람을
-  건너뛰므로 두 번 가지 않습니다. 호가 이미 만들어져 있으면 그대로 이어 보내고 모델을 부르지
-  않습니다. 먼저 Batch 콘솔에서 같은 스테이지의 잡이 대기하거나 돌고 있지 않은지 봅니다.
+다시 보내는 명령은 하나입니다. 원래 발행일을 주고, 수신자는 적지 않습니다. 먼저 Batch 콘솔에서 같은
+스테이지의 잡이 대기하거나 돌고 있지 않은지 봅니다.
 
-  ```bash
-  uv run python -m app.run_batch --stage prod --end-date <발행일>
-  ```
+```bash
+uv run python -m app.run_batch --stage prod --end-date <발행일>
+```
 
-- **잘못 만든 호를 다시 만들어야 할 때:** 그 호의 보관본을 지우고 위 명령을 돌립니다. 이미 받은
-  사람에게도 고친 호를 보내려면 원장도 지웁니다.
-  `aws s3 rm s3://<bucket>/<prefix>/newsletters/newsletter-<stage>-<date>-ko.html --profile <profile>`
-- **일부러 같은 호를 다시 보내야 할 때:** 특정 주소로만 보내려면 `--recipients you@example.com`을
-  씁니다. 지정 발송은 원장을 읽지도 쓰지도 않으므로 몇 번이든 됩니다. **목록 전체에** 다시 보내려면
-  그 호의 원장을 지워야 합니다:
-  `aws s3 rm s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-ko.json --profile <profile>`. 런타임 역할에는
-  `s3:DeleteObject`가 없으므로 운영자 자격 증명으로 지우세요. 지우지 않고 목록 발송을 다시 돌리면
-  전원이 건너뛰어지고 "이미 다 받았다"는 로그만 남습니다.
+이 명령은 S3에 그 호의 보관본이 있으면 **그대로** 이어 보내고, 원장에 적힌 사람은 건너뜁니다. 그래서 먼저
+무엇을 지울지가 상황마다 다릅니다.
+
+S3 쓰기 실패 알림이 있었던 호는 예외입니다. `Ledger: could not be written`이면 이 명령을 쓰지 않습니다. 이미 받은
+사람까지 다시 받으므로, 알림에 적힌 실패한 주소에만 `--recipients`로 보냅니다. `Newsletter Archive`였다면 이어
+보낼 보관본이 없어서, 못 받은 사람은 새로 만든 호를 받습니다.
+
+| 상황 | 먼저 지울 것 | 결과 |
+| --- | --- | --- |
+| 호가 나가지 않았거나 일부만 받았고, 내용은 맞음 | 없음 | 못 받은 사람만 같은 호를 받습니다 |
+| 호의 내용이 잘못됨 | 보관본 | 못 받은 사람만 새로 만든 호를 받습니다 |
+| 내용이 잘못됐고, 이미 받은 사람에게도 고친 호를 보냄 | 보관본과 원장 | 전원이 새로 만든 호를 받습니다 |
+| 내용은 맞고, 전원에게 한 번 더 보냄 | 원장 | 전원이 같은 호를 받습니다 |
+
+런타임 역할에는 삭제 권한이 없으므로 운영자 자격 증명으로 지웁니다.
+
+```bash
+# 보관본
+aws s3 rm s3://<bucket>/<prefix>/newsletters/newsletter-<stage>-<date>-ko.html --profile <profile>
+# 원장
+aws s3 rm s3://<bucket>/<prefix>/deliveries/delivered-<stage>-<date>-ko.json --profile <profile>
+```
+
+특정 주소로만 보내려면 `--recipients you@example.com`을 씁니다. 호를 새로 만들어 그 주소로만 보내고, 보관본과
+원장은 건드리지 않습니다.
+
 - **"another run"이나 `ObjectChanged`로 실패했을 때:** 두 실행이 같은 호를 보내다가 하나가 멈춘 것입니다.
   남은 실행이 끝났는지 보고, 끝났는데도 못 받은 사람이 있으면 위 명령을 한 번 더 돌립니다.
 - **같은 호를 두 번 받았을 때:** 전달 원장이 동작하지 않은 것입니다. 로그에서
@@ -159,14 +178,14 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 2. `make lock`으로 `uv.lock`과 이미지용 내보내기(`app/requirements.lock`)를 함께 갱신합니다.
 3. `make check`를 돌리고, 이미지가 바뀌었으면 PR의 Docker 잡이 빌드와 임포트 검사를 통과하는지
    봅니다.
-4. 의존성 감사가 고친 릴리스 없는 권고로 실패하면 `ci.yml`에 그 id를 이유와 함께 제외하고, 고친
+4. 의존성 감사가 고친 릴리스 없는 권고로 실패하면 `audit.yml`에 그 id를 이유와 함께 제외하고, 고친
    버전이 나오면 제외를 지웁니다.
 
 ## 저장소 규칙
 
 - `main`은 브랜치 보호가 걸려 있습니다. PR이 필요하고, 필수 검사는 "Lint, type-check & test",
   "CDK synth (validate infra)", "Docker build & import check", "Secret scan"이며(엄격 모드),
-  관리자에게도 적용됩니다. 의존성 감사는 PR과 무관한 새 권고로도 실패하므로 필수에서 뺐습니다. PR은
+  관리자에게도 적용됩니다. 의존성 감사는 PR과 무관한 새 권고로도 실패하므로 별도 워크플로에 두고 필수에서 뺐습니다. PR은
   리베이스 머지합니다.
 - 시험 발송은 자기 주소로만 합니다(`--recipients`). 목록 발송은 정기 실행과, 놓친 호를 복구할 때만
   합니다.

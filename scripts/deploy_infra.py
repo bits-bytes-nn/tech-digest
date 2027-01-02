@@ -786,6 +786,11 @@ class NewsletterStack(Stack):
             cpu=2,
             memory=core.Size.mebibytes(2048),
             job_role=self.role,
+            # As PID 1, python ignores the SIGTERM of `terminate-job` and goes on
+            # mailing until the SIGKILL 30 seconds later; an init passes it on.
+            linux_parameters=batch.LinuxParameters(
+                self, "NewsletterLinuxParameters", init_process_enabled=True
+            ),
             command=[
                 "python",
                 "-m",

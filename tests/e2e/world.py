@@ -8,11 +8,13 @@ service a request is for is read from its signature.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
 import struct
 import threading
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from email.utils import format_datetime
@@ -63,9 +65,12 @@ class World:
     broken_feeds: set[str] = field(default_factory=set)
     #: Article keys whose summary the model refuses.
     failing_summaries: set[str] = field(default_factory=set)
+    #: Object keys S3 refuses to store.
+    denied_keys: set[str] = field(default_factory=set)
     #: Addresses SES rejects.
     rejected: set[str] = field(default_factory=set)
 
+    _greetings: Iterator[int] = field(default_factory=itertools.count)
     objects: dict[str, bytes] = field(default_factory=dict)
     mails: list[tuple[str, str]] = field(default_factory=list)
     alerts: list[tuple[str, str]] = field(default_factory=list)
@@ -142,7 +147,8 @@ class World:
             return titles.group(0) if titles else "[]"
         if "Peccy" in prompt:
             return (
-                "안녕 친구들! 난 Peccy야 😎 "
+                # Never twice the same, as a real model: two builds must differ.
+                f"안녕 친구들! 난 Peccy야 😎 {next(self._greetings)} "
                 + "이번 주는 처리 단계를 나눈 기능을 봤어. " * 4
             )
         raise _ApiError(400, "ValidationException", "no answer for this prompt")
@@ -254,6 +260,10 @@ class _Handler(BaseHTTPRequestHandler):
         key = path.removeprefix(f"/{BUCKET}/")
         stored = self.world.objects.get(key)
         if self.command == "PUT":
+            if key in self.world.denied_keys:
+                code = "<Error><Code>AccessDenied</Code></Error>"
+                self._reply(403, code, "application/xml")
+                return
             wanted = self.headers.get("If-Match")
             taken = self.headers.get("If-None-Match") == "*" and stored is not None
             if taken or (wanted and wanted != _etag(stored or b"")):

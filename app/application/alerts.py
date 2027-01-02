@@ -76,6 +76,23 @@ def maybe_send_delivery_alert(
     )
 
 
+def send_unarchived_issue_alert(
+    alarms: AlarmPublisher, project: str, date_suffix: str
+) -> None:
+    """Alert when an issue goes out that S3 did not take: a rerun finds no issue to
+    continue, writes another and sends that to the readers still owed."""
+    _publish_alarm(
+        alarms,
+        project=project,
+        event="Newsletter Archive",
+        status="ALERT",
+        fields={
+            "Issue": date_suffix,
+            "Archive": "could not be stored; a rerun would write a different issue",
+        },
+    )
+
+
 def maybe_send_model_failure_alert(
     alarms: AlarmPublisher,
     project: str,

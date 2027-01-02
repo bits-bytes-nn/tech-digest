@@ -3,11 +3,14 @@ field that a model rejects, or one that the library drops, shows here."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import boto3
 import pytest
+import yaml
 
+from app import configs
 from app.adapters.bedrock import (
     CLAUDE_5,
     CLAUDE_5_5_SONNET,
@@ -79,6 +82,31 @@ def test_thinking_follows_the_contract(request_for, contract, asked, effort, fie
     for model_id in (m for m, c in MODEL_CONTRACTS.items() if c is contract):
         request = request_for(model_id, enable_thinking=asked, effort=effort)
         assert request.get("additionalModelRequestFields") == fields, model_id
+
+
+@pytest.mark.parametrize(
+    ("role", "model_id", "fields"),
+    [
+        # Each rejects the off switch the others need, and then every call fails.
+        ("filtering", LanguageModelId.GPT_6_2_SOL, None),
+        ("summarization", LanguageModelId.CLAUDE_V5_6_SONNET, None),
+        (
+            "greeting",
+            LanguageModelId.CLAUDE_V5_5_HAIKU,
+            {"thinking": {"type": "disabled"}},
+        ),
+    ],
+)
+def test_the_models_in_use_get_the_request_they_accept(
+    request_for, role, model_id, fields
+):
+    """Spelled out, not read from ``MODEL_CONTRACTS``: a wrong line there must fail."""
+    template = Path(configs.__file__).with_name("config-template.yaml")
+    summarization = yaml.safe_load(template.read_text("utf-8"))["summarization"]
+    assert summarization[f"{role}_model_id"] == model_id.value, "update this table too"
+    request = request_for(model_id, temperature=0.0, enable_thinking=False)
+    assert request.get("additionalModelRequestFields") == fields
+    assert "temperature" not in request["inferenceConfig"]
 
 
 @pytest.mark.parametrize("model_id", list(LanguageModelId))

@@ -90,6 +90,13 @@ class Resources(BaseModelWithDefaults):
             )
         return v
 
+    @model_validator(mode="after")
+    def _require_vpc_and_subnets_together(self) -> "Resources":
+        # With only one, the stack would create a VPC and a NAT gateway of its own.
+        if bool(self.vpc_id) != bool(self.subnet_ids):
+            raise ValueError("vpc_id and subnet_ids must be set together")
+        return self
+
 
 class Scraping(BaseModelWithDefaults):
     rss_urls: list[str]
