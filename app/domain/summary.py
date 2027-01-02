@@ -2,7 +2,7 @@
 
 The summary HTML is rendered with Jinja ``| safe``, so everything here that
 cleans it is a trust boundary. No model call happens in this module: the
-summarizer service hands it the model's answer.
+``application.write`` hands it the model's answer.
 """
 
 import logging
@@ -483,10 +483,10 @@ class SummaryOutput(BaseModel):
 
 
 class SummarizationOptions(BaseModel):
-    """The settings the ``summarization`` config section and the Summarizer share.
+    """What selecting and summarizing posts can be told to do.
 
-    Declared once: the config model (``app.configs.Summarization``) extends this with
-    the greeting model, and ``SummarizerSettings`` with what only the run knows.
+    The ``summarization`` config section (``app.configs.Summarization``) is this plus
+    the greeting model, so the section itself is what the services take.
     """
 
     filtering_criteria: FilteringCriteria = FilteringCriteria.ALL
@@ -507,15 +507,15 @@ class SummarizationOptions(BaseModel):
     # it the newest launches of one busy product could take every slot.
     max_per_product: int | None = Field(default=None, ge=1)
     # When more posts tie at the cut than there are slots, one extra call to the
-    # filtering model orders the tied posts against each other (§10); off, ties
+    # filtering model orders the tied posts against each other; off, ties
     # fall to impact and recency.
     editorial_ranking: bool = False
-    # A second pass checks each finished summary against its source (§9): one call per
+    # A second pass checks each finished summary against its source: one call per
     # article, on the summarization model.
     review_summaries: bool = False
     # Depth for adaptive-thinking models (output_config.effort) and GPT models
     # (reasoning.effort). None = the model's default. Sent only while thinking is
-    # on, except on models that cannot stop thinking (§8).
+    # on, except on models that cannot stop thinking.
     thinking_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
 
 
@@ -531,7 +531,7 @@ def gate_by_content_length(
     dropped: list[tuple[Post, str]] = []
     for post in posts:
         length = post.text_length()
-        if length >= minimum:
+        if length >= max(minimum, 1):
             substantive.append(post)
         else:
             reason = (

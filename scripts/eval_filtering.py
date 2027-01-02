@@ -82,10 +82,11 @@ def _score_live(
 
     os.environ.setdefault("CONFIG_FILE_SUFFIX", stage)
     from app.adapters.bedrock import BedrockLanguageModelFactory
-    from app.adapters.http import probe_email_image
-    from app.application.summarize import Summarizer, SummarizerSettings
+    from app.application.llm_batching import retry_deadline
+    from app.application.select import PostSelector
     from app.configs import Config
     from app.domain.constants import FilteringCriteria
+    from app.domain.summary import SummarizationOptions
 
     config = Config.load()
     # --profile overrides the config's profile_name; an empty/None profile means
@@ -95,17 +96,18 @@ def _score_live(
         region_name=config.resources.bedrock_region_name,
         profile_name=profile_name or None,
     )
-    # Reuse the production Summarizer wiring so we evaluate the REAL chain
+    # Reuse the production selector's wiring so we evaluate the REAL chain
     # (same prompt, model, temperature, thinking settings) — not a re-impl. The
     # eval set picks the criteria; everything else comes from the stage config.
-    summarizer = Summarizer(
+    selector = PostSelector(
         BedrockLanguageModelFactory(boto_session=session),
-        SummarizerSettings.model_validate(
+        SummarizationOptions.model_validate(
             config.summarization.model_dump()
             | {"filtering_criteria": FilteringCriteria(data.get("criteria", "all"))}
             | ({"filtering_model_id": model} if model else {})
         ),
-        probe_email_image,
+        min_content_length=config.scraping.min_content_length,
+        give_up_at=retry_deadline(),
     )
     included = ", ".join(data.get("included_topics", []))
     excluded = ", ".join(data.get("excluded_topics", []))
@@ -116,7 +118,7 @@ def _score_live(
         aid = article["id"]
         results[aid] = []
         for i in range(repeats):
-            response = summarizer.filter.invoke(
+            response = selector.filter.invoke(
                 {
                     "post": article["content"],
                     "original_title": article["title"],
@@ -229,7 +231,7 @@ def main() -> int:
     # guarantee, and REPORTS the rest as diagnostics.
     #
     # Determinism is not gated: Claude 5 models take no sampling parameters, so
-    # repeated scorings of identical input differ (design.md §9). A gate the
+    # repeated scorings of identical input differ. A gate the
     # default model cannot meet is a gate people stop running, so determinism,
     # band stability and spread are reported as warnings.
     # The gate is on what ships: the min_score decision and the launches'

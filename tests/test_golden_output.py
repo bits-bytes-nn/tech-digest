@@ -370,7 +370,7 @@ def test_short_answer_stages_cap_their_output(monkeypatch, tmp_path):
     unset, each request reserves the model's full output maximum against the
     per-minute token quota."""
     from app.application.greet import GREETING_MAX_TOKENS
-    from app.application.summarize import Summarizer
+    from app.application.select import FILTER_MAX_TOKENS
     from app.application.title_case import TITLE_CASE_MAX_TOKENS
 
     fake = _fake_get_model()
@@ -381,7 +381,7 @@ def test_short_answer_stages_cap_their_output(monkeypatch, tmp_path):
         return fake(self, model_id, stage=stage, **kwargs)
 
     _run_issue(monkeypatch, tmp_path, get_model=get_model)
-    assert requested["filtering"] == Summarizer.FILTER_MAX_TOKENS
+    assert requested["filtering"] == FILTER_MAX_TOKENS
     assert requested["greeting"] == GREETING_MAX_TOKENS
     assert requested["title-case"] == TITLE_CASE_MAX_TOKENS
     # Enough for a reasoning model to think and still answer.

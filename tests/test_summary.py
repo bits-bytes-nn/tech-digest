@@ -1,17 +1,23 @@
-"""Unit tests for summarizer output normalization: tags/urls parsing and the
-markdown-to-HTML conversion in SummaryOutput. No Bedrock access."""
+"""The rules of app.domain.summary: cleaning what the model wrote and choosing the
+line-up."""
 
 from __future__ import annotations
+
+from datetime import timedelta
 
 import pytest
 from bs4 import BeautifulSoup
 
+from app.domain.post import Post
 from app.domain.summary import (
     SummaryOutput,
     _normalize_tags,
     _normalize_urls,
+    _sanitize_html,
     postprocess_summary,
+    select_for_digest,
 )
+from tests.fakes import make_post
 
 
 class TestPostprocessSummary:
@@ -361,3 +367,223 @@ def test_the_prompt_states_the_limit_the_code_measures():
     from app.domain.summary import SUMMARY_MAX_CHARS
 
     assert f"최대 {SUMMARY_MAX_CHARS:,}자" in SummarizationPrompt.human_prompt_template
+
+
+class TestSanitizerDropsComments:
+    def test_outlook_conditional_comment_is_removed(self):
+        html = (
+            '<p>ok</p><!--[if mso]><a href="javascript:alert(1)">x</a>'
+            '<form action="https://evil"></form><![endif]-->'
+        )
+        cleaned = _sanitize_html(html)
+        assert cleaned == "<p>ok</p>"
+
+
+class TestSanitizerAllowList:
+    """The summary is rendered with | safe, so this loop is a trust boundary."""
+
+    @pytest.mark.parametrize(
+        ("html", "forbidden"),
+        [
+            ('<iframe src="https://evil.example"></iframe>', "<iframe"),
+            ('<form action="https://phish.example"><input name="pw"></form>', "<form"),
+            ('<svg onload="alert(1)"><circle/></svg>', "onload"),
+            ('<object data="https://evil.example/x.swf"></object>', "<object"),
+            ('<base href="https://evil.example/">', "<base"),
+            (
+                '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+                "<meta",
+            ),
+            ('<p onclick="steal()">text</p>', "onclick"),
+            ('<a href="javascript:alert(1)">x</a>', "javascript:"),
+            ('<img src="javascript:alert(1)">', "javascript:"),
+            ('<img src="data:text/html;base64,PHNjcmlwdD4=">', "data:"),
+            ("<script>alert(1)</script>", "alert(1)"),
+        ],
+    )
+    def test_active_content_is_removed(self, html, forbidden):
+        assert forbidden not in _sanitize_html(html)
+
+    def test_allowed_content_survives(self):
+        html = '<p>See <a href="https://ok.example">this</a> and <strong>that</strong>.</p>'
+        assert _sanitize_html(html) == html
+
+
+class TestBackticksBecomeCode:
+    """Markdown is not processed inside HTML, so backticks would show verbatim."""
+
+    def test_a_backtick_span_in_prose_becomes_code(self):
+        out = postprocess_summary("<p>Set `--tp 2` and `PD_BUFFER` first.</p>")
+        assert out == (
+            "<p>Set <code>--tp 2</code> and <code>PD_BUFFER</code> first.</p>"
+        )
+
+    def test_backticks_inside_a_code_block_are_left_alone(self):
+        html = "<pre><code>echo `date`</code></pre>"
+        assert postprocess_summary(html) == html
+
+    def test_escaped_text_in_a_span_stays_escaped(self):
+        out = postprocess_summary("<p>Check `a &lt; b` here.</p>")
+        assert out == "<p>Check <code>a &lt; b</code> here.</p>"
+
+
+def _line_up(posts, max_posts=None, max_per_source=None, max_per_product=None):
+    return select_for_digest(posts, max_posts, max_per_source, max_per_product)
+
+
+class TestSelectForDigest:
+    """Line-up selection: relevance order, and the optional per-source cap."""
+
+    def _scored(self, spec: list[tuple[str, str, float]]) -> list[Post]:
+        posts = []
+        for title, source, score in spec:
+            p = make_post(title, source=source)
+            p.score = score
+            posts.append(p)
+        return posts
+
+    def test_ranked_by_score_descending(self):
+        posts = self._scored(
+            [("low", "aws", 0.5), ("top", "meta", 0.9), ("mid", "google", 0.7)]
+        )
+        assert [p.title for p in _line_up(posts)] == ["top", "mid", "low"]
+
+    def test_equal_scores_rank_the_newer_post_first(self):
+        posts = self._scored([("older", "aws", 0.7), ("newer", "meta", 0.7)])
+        posts[0].published_date -= timedelta(days=2)
+        assert [p.title for p in _line_up(posts)] == ["newer", "older"]
+
+    def test_cap_prefers_diverse_sources(self):
+        posts = self._scored(
+            [
+                ("aws1", "aws", 0.90),
+                ("aws2", "aws", 0.88),
+                ("aws3", "aws", 0.86),
+                ("meta1", "meta", 0.80),
+            ]
+        )
+        chosen = [p.title for p in _line_up(posts, max_posts=3, max_per_source=2)]
+        # The third AWS post is displaced by the best post from another source.
+        assert chosen == ["aws1", "aws2", "meta1"]
+
+    def test_cap_backfills_rather_than_shrinking_the_issue(self):
+        """A cap must never reduce how many articles ship — only which ones."""
+        posts = self._scored(
+            [("aws1", "aws", 0.90), ("aws2", "aws", 0.88), ("aws3", "aws", 0.86)]
+        )
+        chosen = [p.title for p in _line_up(posts, max_posts=3, max_per_source=1)]
+        assert chosen == ["aws1", "aws2", "aws3"]
+
+    def test_backfilled_posts_are_re_ranked_into_score_order(self):
+        posts = self._scored(
+            [("aws1", "aws", 0.90), ("aws2", "aws", 0.88), ("meta1", "meta", 0.80)]
+        )
+        # aws2 is backfilled after the capped pass picked aws1 and meta1, but it
+        # outranks meta1 and must be listed before it.
+        chosen = [p.title for p in _line_up(posts, max_posts=3, max_per_source=1)]
+        assert chosen == ["aws1", "aws2", "meta1"]
+
+    def test_no_cap_keeps_pure_score_order(self):
+        posts = self._scored(
+            [("aws1", "aws", 0.90), ("aws2", "aws", 0.88), ("meta1", "meta", 0.80)]
+        )
+        assert [p.title for p in _line_up(posts, max_posts=2)] == ["aws1", "aws2"]
+
+    def _with_products(self, spec: list[tuple[str, str, float]]) -> list[Post]:
+        posts = self._scored([(t, "aws", score) for t, _, score in spec])
+        for post, (_, product, _) in zip(posts, spec, strict=True):
+            post.product = product
+            # Same publish time, so ties keep the listed order.
+            post.published_date = posts[0].published_date
+        return posts
+
+    def test_product_cap_spreads_tied_launches_of_one_source(self):
+        posts = self._with_products(
+            [
+                ("runtime", "Amazon Bedrock AgentCore", 0.95),
+                ("search", "amazon bedrock agentcore ", 0.95),
+                ("trainium", "AWS Trainium", 0.95),
+                ("hyperpod", "Amazon SageMaker HyperPod", 0.95),
+            ]
+        )
+        # Names compare case- and whitespace-insensitively.
+        chosen = [p.title for p in _line_up(posts, max_posts=3, max_per_product=1)]
+        assert chosen == ["runtime", "trainium", "hyperpod"]
+
+    def test_a_post_without_a_product_is_never_capped_by_it(self):
+        # Two slots: if "" were one capped bucket, b would give way to c.
+        posts = self._with_products(
+            [("a", "", 0.95), ("b", "N/A", 0.95), ("c", "Amazon Bedrock", 0.90)]
+        )
+        assert [p.title for p in _line_up(posts, max_posts=2, max_per_product=1)] == [
+            "a",
+            "b",
+        ]
+
+    def test_product_names_compare_without_case_punctuation_or_vendor(self):
+        posts = self._with_products(
+            [
+                ("a", "Amazon Bedrock AgentCore", 0.95),
+                ("b", "Bedrock AgentCore.", 0.95),
+                ("c", "AWS Trainium", 0.90),
+            ]
+        )
+        assert [p.title for p in _line_up(posts, max_posts=2, max_per_product=1)] == [
+            "a",
+            "c",
+        ]
+
+    def test_product_cap_backfills_rather_than_shrinking_the_issue(self):
+        posts = self._with_products(
+            [
+                ("a", "Amazon Bedrock", 0.95),
+                ("b", "Amazon Bedrock", 0.90),
+                ("c", "Amazon Bedrock", 0.85),
+            ]
+        )
+        assert [p.title for p in _line_up(posts, max_posts=3, max_per_product=1)] == [
+            "a",
+            "b",
+            "c",
+        ]
+
+    def test_source_and_product_caps_both_apply(self):
+        posts = self._scored(
+            [
+                ("aws1", "aws", 0.95),
+                ("meta1", "meta", 0.95),
+                ("aws2", "aws", 0.90),
+                ("meta2", "meta", 0.85),
+            ]
+        )
+        for post, product in zip(posts, ("Llama", "Llama", "", "Other"), strict=True):
+            post.product = product
+            post.published_date = posts[0].published_date
+        # meta1 shares aws1's product, aws2 shares its source; dropping either
+        # cap would let one of them in ahead of meta2.
+        assert [
+            p.title
+            for p in _line_up(posts, max_posts=2, max_per_source=1, max_per_product=1)
+        ] == ["aws1", "meta2"]
+
+
+class TestImpactTieBreak:
+    """The rubric's anchors tie often; the filter's impact decides among equal
+    scores before recency does."""
+
+    def test_equal_scores_rank_the_bigger_news_first(self):
+        newer, bigger, older = (make_post(t) for t in ("newer", "bigger", "older"))
+        for post, impact, days in ((newer, 1, 0), (bigger, 3, 2), (older, 2, 3)):
+            post.score = 0.95
+            post.impact = impact
+            post.published_date -= timedelta(days=days)
+        assert [p.title for p in _line_up([newer, bigger, older], max_posts=2)] == [
+            "bigger",
+            "older",
+        ]
+
+    def test_impact_never_outranks_a_higher_score(self):
+        low, high = make_post("low"), make_post("high")
+        low.score, low.impact = 0.90, 3
+        high.score, high.impact = 0.95, 1
+        assert [p.title for p in _line_up([low, high])] == ["high", "low"]

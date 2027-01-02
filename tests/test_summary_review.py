@@ -14,10 +14,10 @@ from langchain_core.runnables import RunnableLambda
 
 from app.application.llm_batching import HTMLTagOutputParser
 from app.application.prompts.prompts import SummaryReviewPrompt
-from app.application.summarize import Summarizer, SummarizerSettings
-from app.domain.constants import LanguageModelId
+from app.application.write import SummaryWriter
 from app.domain.post import Post
 from app.domain.summary import SummaryOutput, review_overreach
+from tests.fakes import writer
 
 SENTENCE = "측정값과 메커니즘을 설명하는 문장입니다. "
 CODE = "<pre><code>client.invoke(x)</code></pre>"
@@ -94,13 +94,8 @@ class TestReviewOverreach:
 
 class TestReviewStep:
     @staticmethod
-    def _summarizer(answer) -> Summarizer:
-        s = Summarizer.__new__(Summarizer)
-        s.settings = SummarizerSettings(
-            filtering_model_id=LanguageModelId.GPT_6_1_SOL,
-            summarization_model_id=LanguageModelId.CLAUDE_V5_5_SONNET,
-        )
-        s.image_probe = lambda url: 0
+    def _writer(answer) -> SummaryWriter:
+        s = writer()
 
         def reply(_prompt):
             if isinstance(answer, Exception):
@@ -115,7 +110,7 @@ class TestReviewStep:
         return s
 
     @staticmethod
-    def _run(s: Summarizer) -> str:
+    def _run(s: SummaryWriter) -> str:
         post = Post(
             title="t",
             link="https://example.com/t",
@@ -130,17 +125,17 @@ class TestReviewStep:
 
     def test_a_correction_replaces_the_draft(self):
         corrected = _draft().replace(SENTENCE * 10, "고친 문장입니다. ", 1)
-        assert "고친 문장" in self._run(self._summarizer(corrected))
+        assert "고친 문장" in self._run(self._writer(corrected))
 
     @pytest.mark.parametrize(
         "answer",
         [RuntimeError("throttled"), _draft().replace(CODE, ""), "<p>짧음</p>"],
     )
     def test_a_failure_or_a_rewrite_keeps_the_draft(self, answer):
-        assert CODE in self._run(self._summarizer(answer))
+        assert CODE in self._run(self._writer(answer))
 
     def test_no_reviewer_means_no_review(self):
-        s = self._summarizer("unused")
+        s = self._writer("unused")
         s.reviewer = None
         assert CODE in self._run(s)
 
