@@ -10,7 +10,7 @@ from copy import deepcopy
 import pytest
 
 from app import main
-from app.application import alerts, delivery, pipeline
+from app.application import alerts, delivery
 from app.application.delivery import DeliveryOutcome
 from app.domain.crawl import CrawlReport, SourceHealth, SourceStatus
 
@@ -336,38 +336,6 @@ class TestEmptyDigestAlert:
         [alert] = publisher.published
         assert "Empty Digest" in alert["Subject"]
         assert "nothing was collected" in alert["Message"]
-
-
-class TestGeneratePostFilename:
-    """Two distinct posts (different links) that sanitize to the same
-    source+title must map to DIFFERENT filenames, or one silently overwrites
-    the other on disk and vanishes from the digest."""
-
-    def _post(self, title: str, link: str):
-        from datetime import datetime
-
-        from app.domain.post import Post
-
-        return Post(
-            title=title,
-            link=link,
-            published_date=datetime(2026, 7, 11),
-            source="aws",
-        )
-
-    def test_same_title_distinct_links_get_distinct_filenames(self):
-        a = self._post("GPT-4 is here!", "https://aws.amazon.com/a")
-        b = self._post("GPT-4 is here?", "https://aws.amazon.com/b")
-        fa = pipeline._generate_post_filename(a)
-        fb = pipeline._generate_post_filename(b)
-        assert fa != fb
-        assert fa.startswith("aws-gpt-4_is_here-") and fa.endswith(".json")
-
-    def test_filename_is_stable_for_same_link(self):
-        p = self._post("Title", "https://aws.amazon.com/x")
-        assert pipeline._generate_post_filename(p) == pipeline._generate_post_filename(
-            p
-        )
 
 
 class TestEmailOrchestration:

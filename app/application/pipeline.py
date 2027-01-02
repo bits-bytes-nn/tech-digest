@@ -1,10 +1,7 @@
 """One issue end to end: crawl, filter and summarize, then build and archive."""
 
-import hashlib
 import json
 import logging
-import re
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from pprint import pformat
@@ -132,7 +129,7 @@ def process_posts_and_create_newsletter(
     config: Config,
     store: ObjectStore,
     models: Callable[[], ChatModelProvider],
-    make_builder: Callable[[Path, Path], NewsletterBuilderPort],
+    make_builder: Callable[[Path], NewsletterBuilderPort],
     root_dir: Path,
     test_run: bool = False,
 ) -> Path:
@@ -143,16 +140,12 @@ def process_posts_and_create_newsletter(
         ObjectChanged: Another run stored this issue first; that one is the issue.
     """
     _title_case_titles(posts, config, models)
-    inputs_dir = _prepare_and_save_posts(posts, date_suffix, root_dir)
-    first_section_intro = _generate_greeting(
-        posts, date_suffix, config, models, root_dir
-    )
+    first_section_intro = _generate_greeting(posts, date_suffix, config, models)
     outputs_dir = root_dir / LocalPaths.OUTPUTS_DIR.value
     outputs_dir.mkdir(parents=True, exist_ok=True)
     newsletter_path, article_filenames = _build_newsletter(
-        make_builder,
-        inputs_dir,
-        outputs_dir,
+        make_builder(outputs_dir),
+        posts,
         date_suffix,
         first_section_intro,
         config,
@@ -211,37 +204,6 @@ def log_run_summary(
     logger.info("RUN_SUMMARY %s", json.dumps(summary, ensure_ascii=False))
 
 
-def _prepare_and_save_posts(
-    posts: list[Post], date_suffix: str, root_dir: Path
-) -> Path:
-    inputs_dir = root_dir / LocalPaths.INPUTS_DIR.value / date_suffix
-    if inputs_dir.exists():
-        shutil.rmtree(inputs_dir)
-    inputs_dir.mkdir(parents=True)
-    for post in posts:
-        filename = _generate_post_filename(post)
-        article_path = inputs_dir / filename
-        _save_post_to_file(post, article_path)
-    return inputs_dir
-
-
-def _generate_post_filename(post: Post) -> str:
-    sanitized_title = re.sub(r"[^\w\s-]", "", post.title.lower()).replace(" ", "_")
-    # Append a short stable hash of the link so two distinct posts (different
-    # URLs) that share a source and sanitize to the same title string don't
-    # overwrite each other on disk — which would silently drop one from the
-    # digest after we already paid to summarize it. The link is unique per post
-    # (the collector dedupes on it), so the hash disambiguates deterministically.
-    link_hash = hashlib.sha1(post.link.encode("utf-8")).hexdigest()[:8]
-    return f"{post.source}-{sanitized_title}-{link_hash}.json"
-
-
-def _save_post_to_file(post: Post, path: Path) -> None:
-    post_dict = post.model_dump(mode="json")
-    json_str = json.dumps(post_dict, ensure_ascii=False, indent=2, default=str)
-    path.write_text(json_str, encoding="utf-8")
-
-
 def _title_case_titles(
     posts: list[Post], config: Config, models: Callable[[], ChatModelProvider]
 ) -> None:
@@ -263,7 +225,6 @@ def _generate_greeting(
     date_suffix: str,
     config: Config,
     models: Callable[[], ChatModelProvider],
-    root_dir: Path,
 ) -> str:
     # The summary's opening gives the model a detail beyond the card's own lede.
     lines = "\n".join(
@@ -282,7 +243,6 @@ def _generate_greeting(
         logger.error("Greeting generation failed (%s); using the fixed intro.", e)
         return FALLBACK_INTRO
     logger.debug("Generated greeting: %s", greeting)
-    _save_greeting_to_file(greeting, date_suffix, root_dir)
     return greeting
 
 
@@ -293,25 +253,13 @@ def _summary_opening(summary_html: str) -> str:
     return text[:300]
 
 
-def _save_greeting_to_file(greeting: str, date_suffix: str, root_dir: Path) -> None:
-    greeting_path = (
-        root_dir
-        / LocalPaths.INPUTS_DIR.value
-        / date_suffix
-        / LocalPaths.GREETING_FILE.value
-    )
-    greeting_path.write_text(greeting, encoding="utf-8")
-
-
 def _build_newsletter(
-    make_builder: Callable[[Path, Path], NewsletterBuilderPort],
-    inputs_dir: Path,
-    outputs_dir: Path,
+    builder: NewsletterBuilderPort,
+    posts: list[Post],
     date_suffix: str,
     first_section_intro: str,
     config: Config,
 ) -> tuple[Path, list[str]]:
-    builder = make_builder(inputs_dir.parent, outputs_dir)
     # Only the chrome fields the config sets are passed, so an unset one falls
     # through to BuildConfiguration's default rather than becoming "" (which the
     # renderer rejects for the title).
@@ -329,6 +277,6 @@ def _build_newsletter(
         convert_to_images=config.newsletter.convert_to_images,
         **{key: value for key, value in chrome.items() if value},
     )
-    newsletter_path, article_filenames = builder.build(build_config)
+    newsletter_path, article_filenames = builder.build(posts, build_config)
     logger.info("Newsletter created: '%s'", newsletter_path)
     return newsletter_path, article_filenames

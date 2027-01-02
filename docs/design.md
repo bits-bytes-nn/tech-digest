@@ -203,8 +203,8 @@ IAM에서는 `application-inference-profile`이 별개의 리소스 타입이라
 
 ## 메일 만들기
 
-`adapters/rendering.py`가 글 JSON과 인사말로 HTML을 만듭니다. 카드 순서는 선정과 같은
-키(`relevance_key`)를 씁니다.
+`adapters/rendering.py`가 고른 글과 인사말로 HTML을 만듭니다. 카드는 라인업의 순서 그대로
+놓입니다.
 
 **크기가 제약입니다.** Gmail은 본문이 약 100KB를 넘으면 뒤를 잘라, 마지막 카드와 꼬리말이 보이지 않습니다.
 발송은 성공하므로 밖에서는 알 수 없습니다. 그래서 요약 상한과 `max_posts`는 함께 정합니다. 3편이면 6,000자,

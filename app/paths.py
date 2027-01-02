@@ -9,5 +9,5 @@ from pathlib import Path
 #: The ``app`` package directory: templates/, configs/ and assets/ live here, and
 #: it is the build context of the container image.
 APP_DIR: Path = Path(__file__).resolve().parent
-#: The repository root, where a local run keeps logs/, inputs/ and outputs/.
+#: The repository root, where a local run keeps logs/ and outputs/.
 REPO_ROOT: Path = APP_DIR.parent

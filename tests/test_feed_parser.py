@@ -334,6 +334,16 @@ class TestPostFromEntry:
         assert post.content == rich
 
 
+@pytest.mark.parametrize("title", [{}, {"title": " "}])
+def test_an_entry_without_a_title_is_unreadable(title):
+    # Dropped here, alone. Further on it would fail the card, and the issue with it.
+    entry = feedparser.FeedParserDict(
+        link="https://aws.amazon.com/x", published="2026-05-30T10:00:00Z", **title
+    )
+    with pytest.raises(ValueError, match="title"):
+        post_from_entry(entry)
+
+
 class TestPageUnreadable:
     """A teaser-only entry whose article page cannot be read is marked, so crawl
     health can name the source instead of reporting it as healthy."""
@@ -356,7 +366,6 @@ class TestPageUnreadable:
         )
         post = post_from_entry(self._entry("<p>short teaser</p>"))
         assert post.page_unreadable
-        assert "page_unreadable" not in post.model_dump()
 
     def test_a_page_that_was_read_does_not(self, monkeypatch):
         from app.adapters import feeds
