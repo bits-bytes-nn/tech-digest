@@ -31,16 +31,13 @@ BODY = "<p>" + "모델이 실제로 받은 본문을 바탕으로 요약한 문�
 
 class _FakeChain:
     """Stands in for the filter/summarizer LangChain runnable: .batch returns
-    the queued responses (aligned to inputs)."""
+    the queued responses (aligned to inputs), None standing for a failed call."""
 
     def __init__(self, responses):
         self._responses = responses
 
     def batch(self, inputs, config=None, return_exceptions=False):
-        return self._responses
-
-    def invoke(self, single):  # used only if batch fails; not exercised here
-        raise AssertionError("invoke should not be called in these tests")
+        return [RuntimeError("down") if r is None else r for r in self._responses]
 
 
 def _settings(**overrides) -> SummarizerSettings:
@@ -66,9 +63,6 @@ def _summarizer(min_score=0.7, **overrides):
     # A test that reaches the shortener without meaning to should fail loudly,
     # not be absorbed by _fit_length's keep-the-original fallback.
     s.shortener = RunnableLambda(_unexpected_shortening)
-    from app.application.llm_batching import BatchProcessor
-
-    s.batch_processor = BatchProcessor(max_concurrency=2, batch_size=10)
     return s
 
 
@@ -483,11 +477,11 @@ class TestProcessPostsCapBeforeSummarize:
                 {"score": "0.80", "reason": ""},
             ]
         )
-        # Model returns None for every post (call failed even after fallback).
+        # Every summary call fails.
         s.summarizer = _FakeChain([None, None])
         assert s.process_posts(posts) == []
         reasons = [r for _p, r in s.filtered_out_posts]
-        assert reasons.count("Summarization failed (no model response).") == 2
+        assert reasons.count("Summarization failed (RuntimeError).") == 2
 
     def test_partial_summary_failure_keeps_successful_posts(self):
         """A post whose summary fails is dropped; successfully summarized posts
@@ -506,7 +500,7 @@ class TestProcessPostsCapBeforeSummarize:
         result = s.process_posts(posts)
         assert [p.title for p in result] == ["ok"]
         assert any(
-            r == "Summarization failed (no model response)."
+            r == "Summarization failed (RuntimeError)."
             for _p, r in s.filtered_out_posts
         )
 
@@ -997,7 +991,7 @@ class TestFailureReasonsAreRecognisable:
     @pytest.mark.parametrize(
         "response",
         [
-            None,  # no model response
+            None,  # the call failed
             {"reason": "x"},  # no score
             {"score": "8.5", "reason": "x"},  # out of range
             {"score": "high", "reason": "x"},  # unparseable
@@ -1012,7 +1006,7 @@ class TestFailureReasonsAreRecognisable:
     @pytest.mark.parametrize(
         "response",
         [
-            None,  # no model response
+            None,  # the call failed
             {
                 "summary": "<p>요약할 수 없습니다.</p>",
                 "tags": [],

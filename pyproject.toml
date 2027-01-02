@@ -37,7 +37,6 @@ dependencies = [
     "requests>=2.32.3",
     "selenium>=4.30.0",
     "tenacity>=8.2.2",
-    "tqdm>=4.65.0",
     "webdriver-manager>=4.0.2",
 ]
 
@@ -224,7 +223,6 @@ forbidden_modules = [
     "langchain_classic",
     "langchain_text_splitters",
     "tenacity",
-    "tqdm",
 ]
 
 [[tool.importlinter.contracts]]

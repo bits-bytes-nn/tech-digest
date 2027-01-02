@@ -12,8 +12,10 @@ from pydantic import Field
 
 from app.application.editorial import EditorialRanker
 from app.application.llm_batching import (
-    BatchProcessor,
+    RETRY_BUDGET_SECONDS,
     HTMLTagOutputParser,
+    call_all,
+    error_name,
     measure_execution_time,
 )
 from app.application.ports import ChatModelProvider, ImageProbe
@@ -127,10 +129,6 @@ class Summarizer:
         # Cached per run: a shortened rewrite probes the same images again.
         self.image_probe = functools.cache(image_probe)
         self.filtered_out_posts: list[tuple[Post, str]] = []
-        self.batch_processor = BatchProcessor(
-            max_concurrency=settings.max_concurrency,
-            batch_size=settings.max_concurrency,
-        )
         self.llm_factory = models
         self.filter = self._create_filter(
             settings.filtering_model_id,
@@ -309,6 +307,11 @@ class Summarizer:
             )
         return prompt | summarization_llm | output_parser
 
+    @functools.cached_property
+    def _give_up_at(self) -> float:
+        """When this run stops retrying models, counted from its first call."""
+        return time.monotonic() + RETRY_BUDGET_SECONDS
+
     @measure_execution_time
     def process_posts(self, posts: list[Post]) -> list[Post]:
         substantive_posts = self._gate_by_content_length(posts)
@@ -422,44 +425,37 @@ class Summarizer:
         excluded = ", ".join(self.settings.excluded_topics)
         strip_markup = self.settings.filter_on_visible_text
 
-        def prepare_inputs(items: list[Post]) -> list[dict[str, Any]]:
-            return [
-                {
-                    # The filter scores topic relevance and quality, both of which
-                    # live in the prose — markup carries none of it. Measured on a
-                    # real run, raw HTML was 8x the visible text (one page: 77,417
-                    # chars of HTML around 5,669 chars of article), so sending HTML
-                    # meant ~87% of filtering input tokens were nav bars, inline
-                    # styles and scripts. Summarization still receives the full
-                    # HTML, which it needs for code blocks, tables and image URLs.
-                    "post": visible_text(post.content)
-                    if strip_markup
-                    else post.content,
-                    "original_title": post.title,
-                    # Provenance is evidence the text may not state: an Amazon
-                    # Science post rarely names Amazon, and scored as off-topic.
-                    "source_url": str(post.link),
-                    "included_topics": included,
-                    "excluded_topics": excluded,
-                }
-                for post in items
-            ]
-
-        responses = self.batch_processor.execute_with_fallback(
-            items_to_process=valid_posts,
-            prepare_inputs_func=prepare_inputs,
-            batch_func=self.filter.batch,
-            sequential_func=self.filter.invoke,
-            task_name="filtering",
+        inputs = [
+            {
+                # The filter scores topic relevance and quality, both of which
+                # live in the prose — markup carries none of it. Measured on a
+                # real run, raw HTML was 8x the visible text (one page: 77,417
+                # chars of HTML around 5,669 chars of article), so sending HTML
+                # meant ~87% of filtering input tokens were nav bars, inline
+                # styles and scripts. Summarization still receives the full
+                # HTML, which it needs for code blocks, tables and image URLs.
+                "post": visible_text(post.content) if strip_markup else post.content,
+                "original_title": post.title,
+                # Provenance is evidence the text may not state: an Amazon
+                # Science post rarely names Amazon, and scored as off-topic.
+                "source_url": str(post.link),
+                "included_topics": included,
+                "excluded_topics": excluded,
+            }
+            for post in valid_posts
+        ]
+        responses = call_all(
+            self.filter,
+            inputs,
+            task="filtering",
+            max_concurrency=self.settings.max_concurrency,
+            give_up_at=self._give_up_at,
         )
         filtered_posts = []
-        # Lengths are guaranteed equal (both batch and sequential-fallback paths
-        # preserve positional alignment), so strict=True catches any regression.
         for post, response in zip(valid_posts, responses, strict=True):
-            if response is None:
-                # The model call failed for this post even after fallback.
+            if isinstance(response, Exception):
                 self.filtered_out_posts.append(
-                    (post, f"{FILTER_FAILED} (no model response).")
+                    (post, f"{FILTER_FAILED} ({error_name(response)}).")
                 )
                 logger.warning("No filter response for '%s'; skipping.", post.title)
                 continue
@@ -551,28 +547,26 @@ class Summarizer:
         if not posts:
             return []
 
-        def prepare_inputs(items: list[Post]) -> list[dict[str, Any]]:
-            # Site furniture is stripped but the markup is kept: the summary
-            # needs the code blocks, tables and image URLs that live in it.
-            return [
-                {
-                    "post": content_html(post.content)
-                    if self.settings.summarize_on_cleaned_html
-                    else post.content
-                }
-                for post in items
-            ]
-
-        summaries = self.batch_processor.execute_with_fallback(
-            items_to_process=posts,
-            prepare_inputs_func=prepare_inputs,
-            batch_func=self.summarizer.batch,
-            sequential_func=self.summarizer.invoke,
-            task_name="summarization",
+        # Site furniture is stripped but the markup is kept: the summary needs the code
+        # blocks, tables and image URLs that live in it.
+        inputs = [
+            {
+                "post": content_html(post.content)
+                if self.settings.summarize_on_cleaned_html
+                else post.content
+            }
+            for post in posts
+        ]
+        summaries = call_all(
+            self.summarizer,
+            inputs,
+            task="summarization",
+            max_concurrency=self.settings.max_concurrency,
+            give_up_at=self._give_up_at,
         )
         succeeded: list[Post] = []
         for post, summary_data in zip(posts, summaries, strict=True):
-            if summary_data is None:
+            if isinstance(summary_data, Exception):
                 logger.warning(
                     "No summary produced for '%s' (model call failed).", post.title
                 )
@@ -580,7 +574,7 @@ class Summarizer:
                 # every summary fails, the empty-digest alert fires instead of a
                 # silent empty send. Mirrors _filter_posts' failure handling.
                 self.filtered_out_posts.append(
-                    (post, f"{SUMMARY_FAILED} (no model response).")
+                    (post, f"{SUMMARY_FAILED} ({error_name(summary_data)}).")
                 )
                 continue
             try:

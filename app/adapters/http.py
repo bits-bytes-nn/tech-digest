@@ -112,6 +112,9 @@ REQUEST_HEADERS: dict[str, str] = {
     "Sec-Fetch-User": "?1",
 }
 REQUEST_TIMEOUT: int = 30
+# For a whole body. REQUEST_TIMEOUT bounds each read, so a server that keeps sending a
+# little would otherwise hold the run until Batch kills it.
+DOWNLOAD_TIMEOUT: int = 60
 
 
 def parse_page(response: requests.Response) -> BeautifulSoup:
@@ -176,6 +179,18 @@ def _get_following_redirects(
     return None
 
 
+def _read_body(response: requests.Response, seconds: float) -> None:
+    """Load the body into ``response`` or raise ``Timeout``."""
+    deadline = time.monotonic() + seconds
+    chunks = []
+    with response:
+        for chunk in response.iter_content(65536):
+            chunks.append(chunk)
+            if time.monotonic() > deadline:
+                raise requests.Timeout(f"body not complete after {seconds:.0f}s")
+    response._content = b"".join(chunks)
+
+
 def try_request(
     session: requests.Session, url: str, headers: dict[str, str]
 ) -> requests.Response | None:
@@ -190,10 +205,11 @@ def try_request(
         try:
             # Redirects are followed manually: allow_redirects=True would connect
             # to an internal redirect target before its host could be checked.
-            response = _get_following_redirects(session, url, headers)
+            response = _get_following_redirects(session, url, headers, stream=True)
             if response is None:
                 return None
             response.raise_for_status()
+            _read_body(response, DOWNLOAD_TIMEOUT)
             return response
         except RequestException as e:
             resp = getattr(e, "response", None)

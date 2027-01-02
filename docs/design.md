@@ -144,7 +144,7 @@ tech-digest/
 │   │   ├── editorial.py         # 컷에 걸친 동점 글의 편집 순위 (EditorialRanker)
 │   │   ├── greet.py             # LLM 인사말 생성기
 │   │   ├── title_case.py        # LLM 제목 Title Case 정리
-│   │   ├── llm_batching.py      # BatchProcessor, 재시도, 태그 파서
+│   │   ├── llm_batching.py      # 동시 호출과 재시도 예산, 태그 파서
 │   │   └── prompts/prompts.py   # 필터링 / 편집 순위 / 요약·검토·축약 / 인사말 / 제목 프롬프트
 │   ├── adapters/                # 바깥 시스템을 호출하는 코드
 │   │   ├── http.py              # 요청 계층, SSRF 가드, 메일 이미지 확인
@@ -816,15 +816,13 @@ Converse가 필요한 조건은 크로스 리전 프로파일, 사고 활성, GP
 `use_converse` 플래그를 헬퍼들에 내려보냅니다. 프롬프트 캐시 표식도 백엔드마다 형식이 달라서,
 요약기는 `is_converse`로 만들어진 모델이 Converse인지 물어 프롬프트를 고릅니다(§9).
 
-### `BatchProcessor` (Pydantic 모델)
-동시 LLM 호출을 **배치 우선, 순차 폴백** 전략으로 돌립니다. 작업을 청크로 나눠 제한된
-동시성으로 LangChain `.batch()`를 시도하고, 실패한 항목만 항목별로 재시도(tenacity 지수
-백오프)합니다. `Summarizer`는 청크 크기와 동시성을 모두 `max_concurrency`로 맞춥니다.
-진행률은 `tqdm`로 표시합니다. 필터링과 요약 양쪽 모두에 깔리는 회복력 계층입니다.
+### `call_all`: 실행 전체가 나눠 쓰는 재시도 시간
 
-**배치에서 실패한 항목만 다시 호출합니다.** `.batch()`를 `return_exceptions=True`로
-부르므로 한 항목이 실패해도 나머지 결과는 그대로 남고, 성공한 호출에 비용을 두 번 내지
-않습니다. 배치에서 이미 영구 오류로 실패한 항목은 순차 재시도도 하지 않습니다.
+필터와 요약 호출은 `call_all`이 `max_concurrency`개씩 함께 부릅니다. 일시 오류로 실패한 입력만 모아 다시
+부르고, 이를 `RETRY_BUDGET_SECONDS`(35분, 실행의 첫 호출부터)까지 되풀이합니다. 성공한 결과는 그대로 두므로
+두 번 청구되지 않고, 영구 오류는 바로 돌려줍니다. 재시도 시간을 글마다 주면 먼저 부른 글, 즉 순위가 높은
+글부터 포기하게 됩니다. 실행 단위로 주면 장애는 호를 늦출 뿐 좋은 글을 빼지 않습니다. 끝내 실패한 입력은
+예외를 돌려주고, 탈락 사유에 그 오류 코드가 들어가 알림에서 원인을 볼 수 있습니다.
 
 ### `HTMLTagOutputParser`
 모델이 내놓은 텍스트에서 이름이 붙은 태그를 뽑아내는 LangChain 출력 파서입니다.
@@ -838,14 +836,14 @@ Converse가 필요한 조건은 크로스 리전 프로파일, 사고 활성, GP
 ### `retry_with_backoff`
 미리 구성해 둔 tenacity 지수 백오프 재시도 데코레이터입니다(`MAX_RETRIES` 5회,
 `RETRY_MULTIPLIER` 30, `RETRY_MAX_WAIT` 120초). `Greeter`, `TitleCaser`,
-`EditorialRanker`와 `BatchProcessor`의 순차 폴백이 같은 상수 한 벌을 씁니다.
+`EditorialRanker`, `Greeter`, `call_all`이 같은 대기 상수를 씁니다.
 
 **다시 해서 될 오류만 재시도합니다.** `is_retryable`이 원인 체인을 따라가며
 판단합니다. Bedrock의 스로틀링과 서버 오류(`ThrottlingException`,
 `ServiceUnavailableException`, `ModelTimeoutException` 등), 연결 끊김과 시간 초과는
 재시도합니다. 그 밖의 `ValidationException`, `AccessDeniedException`, 코드 버그
 (`KeyError` 등)는 몇 번을 해도 같은 결과라 바로 실패시킵니다. 항목마다 백오프가 최대
-약 330초라, 영구 오류를 재시도하면 글마다 한 번씩 부르는 필터가 실행을 한 시간 넘게
+길어서, 영구 오류를 재시도하면 글마다 한 번씩 부르는 필터가 실행을 한 시간 넘게
 붙잡습니다. 형식이 깨진 출력(`OutputParserException`)도 재시도하지 않습니다. 복구
 모델(`OutputFixingParser`)이 이미 한 번 고쳐 봤고, 재시도하면 요약 전체를 다시 생성합니다.
 원인 체인은 명시적 `__cause__`만 따라갑니다. 암묵적 `__context__`까지 보면, 복구 경로 안의
@@ -2127,9 +2125,9 @@ Dependabot(`.github/dependabot.yml`)이 매주 월요일 github-actions 업데�
   후보를 다시 채점하면 일부 글의 밴드가 바뀝니다(§9).
 - **응답이 멈춘 호출은 한 번에 5분을 잡아먹습니다.** 모든 Bedrock 호출의 읽기 제한은
   300초입니다(`BOTO_READ_TIMEOUT`, 사고를 켠 긴 요약 출력에 맞춘 값). botocore는 재시도하지 않고
-  재시도는 `retry_with_backoff` 한 계층이 맡으므로, 시간 초과는 재시도 경고 로그로 남습니다. 한
-  글이 매번 멈춰도 일괄 처리 한 번과 순차 재시도 다섯 번, 약 35분 안에 끝나 잡 시간 제한(90분)
-  안에 듭니다.
+  재시도는 `llm_batching.py` 한 계층이 맡으므로, 시간 초과는 재시도 경고 로그로 남습니다. 재시도는
+  35분에 끝나고, 글이 50편인 주에 마지막 회차의 호출이 모두 멈춰도(약 50분) 잡 시간 제한(90분) 안에
+  듭니다.
 - **`min_score`는 앵커 하나를 고르는 값입니다.** 0.75는 "포함 주제 글 전부와 Excellent 이상인
   나머지 글", 0.70은 거기에 Strong까지를 뜻합니다. 앵커 사이 값은 아래쪽 앵커와 같습니다.
   편수가 적은 주에는 필터보다 콘텐츠 게이트가 병목인지부터 보세요.
