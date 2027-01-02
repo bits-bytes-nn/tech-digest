@@ -10,8 +10,9 @@ from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeou
 from langchain_core.exceptions import OutputParserException
 
 from app.application.llm_batching import (
-    BatchProcessor,
     HTMLTagOutputParser,
+    call_all,
+    error_name,
     is_retryable,
     retry_with_backoff,
 )
@@ -295,129 +296,89 @@ class TestIsRetryable:
         assert calls["n"] == 1
 
 
-class TestBatchProcessor:
-    def test_empty_input_returns_empty(self):
-        bp = BatchProcessor()
-        result = bp.execute_with_fallback(
-            items_to_process=[],
-            prepare_inputs_func=lambda items: [],
-            batch_func=lambda inputs, config=None, return_exceptions=False: [],
-            sequential_func=lambda x: x,
-            task_name="noop",
-        )
-        assert result == []
+class _Chain:
+    """A runnable whose answers per input follow a script; the last one repeats."""
 
-    def test_batch_success_path(self):
-        bp = BatchProcessor(max_concurrency=2, batch_size=2)
-        items = [1, 2, 3]
-        result = bp.execute_with_fallback(
-            items_to_process=items,
-            prepare_inputs_func=lambda chunk: [{"v": v} for v in chunk],
-            batch_func=lambda inputs, config=None, return_exceptions=False: [
-                d["v"] * 10 for d in inputs
-            ],
-            sequential_func=lambda d: d["v"] * 10,
-            task_name="mul",
-            show_progress=False,
-        )
-        assert result == [10, 20, 30]
+    def __init__(self, **scripts):
+        self.scripts = scripts
+        self.calls: list[str] = []
 
-    def test_falls_back_to_sequential_on_batch_failure(self):
-        bp = BatchProcessor(max_concurrency=2, batch_size=2, max_retries=1)
-        calls = {"batch": 0}
-
-        def failing_batch(inputs, config=None, return_exceptions=False):
-            calls["batch"] += 1
-            raise RuntimeError("batch broke")
-
-        result = bp.execute_with_fallback(
-            items_to_process=[1, 2],
-            prepare_inputs_func=lambda chunk: [{"v": v} for v in chunk],
-            batch_func=failing_batch,
-            sequential_func=lambda d: d["v"] + 100,
-            task_name="add",
-            show_progress=False,
-        )
-        assert calls["batch"] >= 1
-        assert result == [101, 102]
-
-    def test_sequential_fallback_preserves_alignment_with_none(self):
-        # A failing item must yield None at its position (not be dropped), so
-        # callers that zip results back onto inputs stay aligned.
-        bp = BatchProcessor(max_concurrency=3, batch_size=3, max_retries=1)
-
-        def failing_batch(inputs, config=None, return_exceptions=False):
-            raise RuntimeError("force sequential")
-
-        def seq(d):
-            if d["v"] == 2:
-                raise ValueError("item 2 fails")
-            return d["v"] * 10
-
-        result = bp.execute_with_fallback(
-            items_to_process=[1, 2, 3],
-            prepare_inputs_func=lambda chunk: [{"v": v} for v in chunk],
-            batch_func=failing_batch,
-            sequential_func=seq,
-            task_name="align",
-            show_progress=False,
-        )
-        # Same length as input; the failed middle item is None, not dropped.
-        assert result == [10, None, 30]
+    def batch(self, inputs, config=None, return_exceptions=False):
+        assert return_exceptions and config["max_concurrency"] == 2
+        self.calls += [i["v"] for i in inputs]
+        scripts = (self.scripts[i["v"]] for i in inputs)
+        return [s.pop(0) if len(s) > 1 else s[0] for s in scripts]
 
 
-class TestPartialBatchFailure:
-    """One failed item in a chunk must not re-bill the items that succeeded."""
+class TestCallAll:
+    """One retry budget for the run: an outage delays the issue, it does not cost
+    it the posts that happened to be called first."""
 
     @staticmethod
-    def _batch_with_one_failure(error):
-        def batch(inputs, config=None, return_exceptions=False):
-            assert return_exceptions, "the batch must keep per-item results"
-            return [error if d["v"] == 2 else d["v"] * 10 for d in inputs]
-
-        return batch
-
-    def test_only_the_failed_item_is_called_again(self):
-        bp = BatchProcessor(batch_size=5, max_retries=1)
-        sequential_calls: list[int] = []
-
-        def seq(d):
-            sequential_calls.append(d["v"])
-            return d["v"] * 10
-
-        result = bp.execute_with_fallback(
-            items_to_process=[1, 2, 3, 4, 5],
-            prepare_inputs_func=lambda chunk: [{"v": v} for v in chunk],
-            batch_func=self._batch_with_one_failure(
-                _client_error("ThrottlingException")
-            ),
-            sequential_func=seq,
-            task_name="partial",
-            show_progress=False,
+    def _run(chain, budget=2700.0):
+        now = [0.0]
+        results = call_all(
+            chain,
+            [{"v": name} for name in chain.scripts],
+            task="t",
+            max_concurrency=2,
+            give_up_at=budget,
+            clock=lambda: now[0],
+            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
         )
-        assert result == [10, 20, 30, 40, 50]
-        assert sequential_calls == [2]
+        return results, now[0]
 
-    def test_a_permanent_batch_error_is_not_retried(self):
-        bp = BatchProcessor(batch_size=5, max_retries=3)
-        sequential_calls: list[int] = []
+    def test_no_input_is_no_call(self):
+        assert self._run(_Chain())[0] == []
 
-        def seq(d):
-            sequential_calls.append(d["v"])
-            return d["v"] * 10
+    def test_only_what_failed_is_called_again(self):
+        busy = _client_error("ThrottlingException")
+        chain = _Chain(a=["A"], b=[busy, busy, "B"], c=["C"])
+        assert self._run(chain)[0] == ["A", "B", "C"]
+        assert chain.calls == ["a", "b", "c", "b", "b"]
 
-        result = bp.execute_with_fallback(
-            items_to_process=[1, 2, 3],
-            prepare_inputs_func=lambda chunk: [{"v": v} for v in chunk],
-            batch_func=self._batch_with_one_failure(
-                _client_error("ValidationException")
-            ),
-            sequential_func=seq,
-            task_name="permanent",
-            show_progress=False,
-        )
-        assert result == [10, None, 30]
-        assert sequential_calls == []
+    def test_a_permanent_error_is_returned_at_once(self):
+        denied = _client_error("AccessDeniedException")
+        chain = _Chain(a=["A"], b=[denied])
+        results, waited = self._run(chain)
+        assert results == ["A", denied] and waited == 0
+        assert chain.calls == ["a", "b"]
+
+    def test_twenty_minutes_of_throttling_lose_nothing(self):
+        """Each item used to give up after about seven minutes of its own."""
+        busy = _client_error("ThrottlingException")
+
+        class _Outage(_Chain):
+            def batch(self, inputs, config=None, return_exceptions=False):
+                self.calls.append("round")
+                # Rounds wait at most 150 s, so nine of them span 20 minutes.
+                up = len(self.calls) > 9
+                return [i["v"].upper() if up else busy for i in inputs]
+
+        results, waited = self._run(_Outage(a=[], b=[], c=[]))
+        assert results == ["A", "B", "C"]
+        assert 900 < waited < 2700
+
+    def test_the_budget_ends_the_retries(self):
+        busy = _client_error("ThrottlingException")
+        results, waited = self._run(_Chain(a=[busy], b=["B"]))
+        assert results == [busy, "B"]
+        assert 2400 < waited <= 2700
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        (_client_error("AccessDeniedException"), "AccessDeniedException"),
+        (ValueError("x"), "ValueError"),
+    ],
+)
+def test_an_alert_names_the_error(error, name):
+    wrapped = RuntimeError("chain failed")
+    wrapped.__cause__ = error
+    assert error_name(error) == name
+    if isinstance(error, ClientError):
+        assert error_name(wrapped) == name
 
 
 @pytest.mark.parametrize(

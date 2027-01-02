@@ -1,9 +1,10 @@
-"""LLM call plumbing shared by the services: batched calls with a sequential
-fallback, the retry policy, and the tag parser for model output."""
+"""LLM call plumbing shared by the services: concurrent calls with one retry budget,
+the retry policy, and the tag parser for model output."""
 
 import functools
+import itertools
 import logging
-import math
+import random
 import time
 from collections.abc import Callable
 from typing import Any
@@ -14,15 +15,14 @@ from botocore.exceptions import ConnectionError as BotoConnectionError
 from bs4 import BeautifulSoup
 from langchain_core.exceptions import OutputParserException
 from langchain_core.output_parsers import BaseOutputParser
-from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, Field
-from tqdm import tqdm
+from langchain_core.runnables import Runnable, RunnableConfig
+from pydantic import Field
 
 logger = logging.getLogger(__name__)
 
 
-# Retry policy for a single Bedrock call, shared by the batch processor's
-# sequential fallback and by ``retry_with_backoff``.
+# Waits between attempts, shared by ``call_all`` and ``retry_with_backoff``; the
+# attempt count applies to the latter's single calls only.
 MAX_RETRIES: int = 5
 RETRY_MAX_WAIT: int = 120
 RETRY_MULTIPLIER: float = 30.0
@@ -58,8 +58,7 @@ def is_retryable(error: BaseException) -> bool:
     Throttling, server faults, dropped connections and timeouts can. Anything
     else is permanent: a 400 for a bad request shape or a missing permission, a
     bug in this code, or malformed output the repair model already had one try
-    at. Each retry backs off up to ~450s per item (with jitter), so retrying a permanent error
-    on the filter (one call per collected post) would hold a run for over an hour.
+    at.
 
     Only the explicit cause chain (``raise ... from``) is walked. The implicit
     ``__context__`` also links an exception raised while HANDLING another, which
@@ -98,7 +97,7 @@ def retry_with_backoff(
 ) -> Callable:
     """Exponential-backoff retry for errors ``is_retryable`` accepts, logging
     each attempt. Up to one ``multiplier`` of random delay is added, so calls
-    throttled together (the batch runs several at once) do not retry in step."""
+    throttled together do not retry in step."""
     return tenacity.retry(
         retry=tenacity.retry_if_exception(is_retryable),
         wait=tenacity.wait_exponential(multiplier=multiplier, max=max_wait)
@@ -109,168 +108,67 @@ def retry_with_backoff(
     )
 
 
-class BatchProcessor(BaseModel):
-    max_concurrency: int = Field(default=5, ge=1)
-    max_retries: int = Field(default=MAX_RETRIES, ge=1)
-    batch_size: int = Field(default=10, ge=1)
+# How long a run keeps retrying its filter and summary calls, all of them together.
+# An outage shorter than this delays the issue instead of costing it its best posts.
+# The rest of the 90-minute Batch attempt covers a last round in which every call of a
+# 50-post week hangs: ten waves of five calls, five minutes each.
+RETRY_BUDGET_SECONDS: int = 35 * 60
 
-    def execute_with_fallback(
-        self,
-        items_to_process: list[Any],
-        prepare_inputs_func: Callable[[list[Any]], list[dict[str, Any]]],
-        batch_func: Callable[..., list[Any]],
-        sequential_func: Callable[..., Any],
-        task_name: str,
-        show_progress: bool = True,
-    ) -> list[Any]:
-        if not items_to_process:
-            return []
-        max_concurrency = self.max_concurrency
-        batch_size = self.batch_size
-        prepared_batch_func = self._create_batch_func(batch_func, max_concurrency)
-        retrying_sequential_func = self._create_retry_decorator(task_name)(
-            sequential_func
+
+def call_all(
+    chain: Runnable,
+    inputs: list[dict[str, Any]],
+    *,
+    task: str,
+    max_concurrency: int,
+    give_up_at: float,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[Any]:
+    """``chain``'s answer for each input, in order, or the exception that it ended in.
+
+    Inputs that failed for a reason that can pass (see ``is_retryable``) are called
+    again in rounds until ``give_up_at``; the others keep their result and are not
+    billed twice.
+    """
+    results: list[Any] = [None] * len(inputs)
+    pending = list(range(len(inputs)))
+    for attempt in itertools.count():
+        answers = chain.batch(
+            [inputs[i] for i in pending],
+            config=RunnableConfig(max_concurrency=max_concurrency),
+            return_exceptions=True,
         )
-        all_results = []
-        num_items = len(items_to_process)
-        num_chunks = math.ceil(num_items / batch_size)
-        logger.info(
-            "Starting processing for '%s': %d items in %d chunks (batch size: %d)",
-            task_name,
-            num_items,
-            num_chunks,
-            batch_size,
-        )
-        for i in tqdm(
-            range(0, num_items, batch_size),
-            desc=f"Processing: {task_name}",
-            disable=not show_progress,
-        ):
-            chunk_items = items_to_process[i : i + batch_size]
-            chunk_num = (i // batch_size) + 1
-            logger.debug(
-                "Processing chunk %d/%d (%d items)",
-                chunk_num,
-                num_chunks,
-                len(chunk_items),
-            )
-            chunk_inputs = prepare_inputs_func(chunk_items)
-            try:
-                logger.debug("Attempting batch processing for chunk %d", chunk_num)
-                chunk_results = prepared_batch_func(chunk_inputs)
-            except Exception as e:
-                logger.warning(
-                    "Batch processing failed for chunk %d: %s. Falling back to sequential processing",
-                    chunk_num,
-                    e,
-                )
-                # The batch call itself broke, not any one item: every item
-                # still gets its own sequential attempt.
-                all_results.extend(
-                    self._process_sequentially_with_fallback(
-                        chunk_inputs,
-                        retrying_sequential_func,
-                        f"{task_name} (chunk {chunk_num})",
-                        show_progress=show_progress,
-                    )
-                )
-                continue
-            # Only the items that failed go to the sequential retry: the batch
-            # runs with return_exceptions, so the others keep their results and
-            # are not billed twice.
-            failed = [
-                index
-                for index, result in enumerate(chunk_results)
-                if isinstance(result, Exception)
-            ]
-            if failed:
-                logger.warning(
-                    "%d/%d items failed in batch mode for chunk %d; retrying them "
-                    "sequentially",
-                    len(failed),
-                    len(chunk_inputs),
-                    chunk_num,
-                )
-                retried = self._process_sequentially_with_fallback(
-                    [chunk_inputs[index] for index in failed],
-                    retrying_sequential_func,
-                    f"{task_name} (chunk {chunk_num})",
-                    show_progress=show_progress,
-                    first_errors=[chunk_results[index] for index in failed],
-                )
-                chunk_results = list(chunk_results)
-                for index, result in zip(failed, retried, strict=True):
-                    chunk_results[index] = result
-            else:
-                logger.debug("Chunk %d processed successfully in batch mode", chunk_num)
-            all_results.extend(chunk_results)
-        logger.info("Completed '%s': processed %d results", task_name, len(all_results))
-        return all_results
-
-    @staticmethod
-    def _create_batch_func(
-        batch_func: Callable[..., list[Any]], max_concurrency: int
-    ) -> Callable:
-        def _batch_func(inputs: list[dict[str, Any]]) -> list[Any]:
-            return batch_func(
-                inputs,
-                config=RunnableConfig(max_concurrency=max_concurrency),
-                return_exceptions=True,
-            )
-
-        return _batch_func
-
-    def _create_retry_decorator(self, operation_name: str) -> Callable:
-        return retry_with_backoff(operation_name, attempts=self.max_retries)
-
-    @staticmethod
-    def _process_sequentially_with_fallback(
-        inputs: list[dict[str, Any]],
-        sequential_func: Callable[[dict[str, Any]], Any],
-        task_name: str,
-        show_progress: bool = True,
-        first_errors: list[Exception] | None = None,
-    ) -> list[Any]:
-        logger.info("Processing %d items sequentially for '%s'", len(inputs), task_name)
-        results: list[Any] = []
-        progress_desc = f"Sequential Processing: '{task_name}'"
-        successful_count = 0
-        errors: list[Exception | None] = (
-            list(first_errors) if first_errors else [None] * len(inputs)
-        )
-        for single_input, first_error in tqdm(
-            list(zip(inputs, errors, strict=True)),
-            desc=progress_desc,
-            disable=not show_progress,
-        ):
-            # The batch attempt already failed this item permanently (a 400, a
-            # missing permission): another call would fail the same way and be
-            # billed or throttled for nothing.
-            if first_error is not None and not is_retryable(first_error):
-                logger.error("Not retrying an item in '%s': %s", task_name, first_error)
-                results.append(None)
-                continue
-            try:
-                results.append(sequential_func(single_input))
-                successful_count += 1
-            except Exception as e:
-                logger.error(
-                    "Sequential processing failed for single item in '%s': %s",
-                    task_name,
-                    e,
-                )
-                # Append None (not skip) so the results list stays positionally
-                # aligned with inputs — callers zip results back onto their
-                # items and a dropped element would misattribute every result
-                # after it. Callers must treat None as "failed, no output".
-                results.append(None)
-        logger.info(
-            "Sequential processing completed for '%s': %d/%d items processed successfully",
-            task_name,
-            successful_count,
+        for index, answer in zip(pending, answers, strict=True):
+            results[index] = answer
+        failed = [i for i in pending if isinstance(results[i], Exception)]
+        pending = [i for i in failed if is_retryable(results[i])]
+        wait = min(RETRY_MULTIPLIER * 2**attempt, RETRY_MAX_WAIT)
+        wait += random.uniform(0, RETRY_MULTIPLIER)
+        if not pending or clock() + wait > give_up_at:
+            break
+        logger.warning(
+            "%d of %d '%s' calls failed (%s); trying again in %.0fs",
+            len(pending),
             len(inputs),
+            task,
+            error_name(results[pending[0]]),
+            wait,
         )
-        return results
+        sleep(wait)
+    for index in failed:
+        logger.error("A '%s' call failed for good: %s", task, results[index])
+    return results
+
+
+def error_name(error: BaseException) -> str:
+    """What failed, short enough for an alert: the service's code or the exception."""
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, ClientError):
+            return str(current.response.get("Error", {}).get("Code", "ClientError"))
+        current = current.__cause__
+    return type(error).__name__
 
 
 class HTMLTagOutputParser(BaseOutputParser):

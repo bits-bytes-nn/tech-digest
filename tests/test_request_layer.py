@@ -31,6 +31,16 @@ class _FakeResponse:
         # so the fake must advertise whether it is a redirect (and carry a
         # Location header) to drive the redirect loop.
         self.is_redirect = is_redirect
+        self.chunks = [b"body"]
+
+    def iter_content(self, chunk_size):
+        yield from self.chunks
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -386,3 +396,16 @@ class TestEmailRenderableImage:
 def test_no_encoding_is_requested_that_requests_cannot_decode():
     """A hand-written "br" got Brotli bytes back, which parsed to an empty page."""
     assert "accept-encoding" not in {k.lower() for k in http.REQUEST_HEADERS}
+
+
+def test_a_body_that_trickles_in_is_given_up(monkeypatch):
+    """Every read is quick, so the per-read timeout never fires."""
+    now = iter(range(0, 10_000, 20))
+    monkeypatch.setattr(http.time, "monotonic", lambda: next(now))
+    monkeypatch.setattr(http.time, "sleep", lambda _s: None)
+    slow = _FakeResponse(200)
+    slow.chunks = [b"."] * 1000
+    session = _FakeSession([slow, slow, slow])
+    _patch_session(monkeypatch, session)
+    assert make_robust_request("https://example.com") is None
+    assert session.calls == 3
