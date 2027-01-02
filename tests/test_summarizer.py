@@ -3,6 +3,7 @@ markdown-to-HTML conversion in SummaryOutput. No Bedrock access."""
 
 from __future__ import annotations
 
+import pytest
 from bs4 import BeautifulSoup
 
 from app.domain.summary import (
@@ -340,3 +341,23 @@ class TestReferences:
             '<a href="https://blog.example/post-two">Another</a>',
         ]
         assert without_self_links(urls, link) == urls[1:]
+
+
+class TestIsKorean:
+    def test_korean_prose_with_english_identifiers(self):
+        from app.domain.summary import is_korean
+
+        assert is_korean("PD_BUFFER_SIZE를 8로 두면 prefill 지연이 22% 줄어듭니다.")
+
+    @pytest.mark.parametrize("text", ["Cuts per-token latency by 22-66%.", "   "])
+    def test_anything_else(self, text):
+        from app.domain.summary import is_korean
+
+        assert not is_korean(text)
+
+
+def test_the_prompt_states_the_limit_the_code_measures():
+    from app.application.prompts.prompts import SummarizationPrompt
+    from app.domain.summary import SUMMARY_MAX_CHARS
+
+    assert f"최대 {SUMMARY_MAX_CHARS:,}자" in SummarizationPrompt.human_prompt_template

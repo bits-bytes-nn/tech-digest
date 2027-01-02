@@ -28,14 +28,13 @@ from app.application.prompts.prompts import (
 )
 from app.domain.constants import LanguageModelId
 from app.domain.content import content_html, visible_text
-from app.domain.eval_metrics import is_anchor
 from app.domain.post import Post, product_key
-from app.domain.quality_metrics import SUMMARY_MAX_CHARS, is_korean
 from app.domain.summary import (
     FILTER_FAILED,
     FILTER_UNPARSEABLE,
     SUMMARY_FAILED,
     SUMMARY_INVALID,
+    SUMMARY_MAX_CHARS,
     SummarizationOptions,
     SummarizerConfig,
     SummaryOutput,
@@ -43,6 +42,7 @@ from app.domain.summary import (
     encode_image_srcs,
     gate_by_content_length,
     image_candidates,
+    is_korean,
     postprocess_summary,
     review_overreach,
     select_for_digest,
@@ -375,7 +375,6 @@ class Summarizer:
                 score = float(response["score"])
                 # Out of [0,1] is a failed call, not a verdict: clamping the
                 # model's "8.5" (meant as 0.85) to 1.0 would rank it first.
-                # A value off the rubric's anchors is only logged.
                 if not 0.0 <= score <= 1.0:
                     logger.error(
                         "Filter score %.3f for '%s' is outside [0,1]; treating it "
@@ -387,12 +386,6 @@ class Summarizer:
                         (post, f"{FILTER_FAILED} (score {score} out of range).")
                     )
                     continue
-                if not is_anchor(score):
-                    logger.info(
-                        "Filter score %.3f for '%s' is not one of the rubric's anchors.",
-                        score,
-                        post.title,
-                    )
                 reason = response.get("reason", "No reason provided.")
                 post.score = score
                 post.filter_reason = str(reason).strip()

@@ -22,7 +22,7 @@ part works, docs/operations.md how to deploy and respond to alarms.
 - `make install` once, `make check` before a push (the CI gate), `make lock` after editing
   dependencies in `pyproject.toml`, `make synth` for an offline CDK synth.
 - Live evals (`scripts/eval_filtering.py --live`, `replay_filter.py score`,
-  `eval_summary_quality.py --regenerate`) call Bedrock and cost money.
+  `compare_summaries.py write` and `judge`) call Bedrock and cost money.
 
 ## Code
 

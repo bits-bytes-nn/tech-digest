@@ -25,7 +25,7 @@ from statistics import mean, pstdev
 #
 # This mapping is the single source of truth: ``band_of_score`` classifies by
 # nearest anchor, with no second table of cutoffs to drift from it.
-# ``test_eval_metrics`` pins every anchor to the band its rubric label names.
+# ``test_filter_metrics`` pins every anchor to the band its rubric label names.
 ANCHOR_BANDS: dict[float, str] = {
     0.95: "included",
     0.90: "included",

@@ -86,8 +86,6 @@ together, and import-linter contracts (`make imports`) check the rule
 | `adapters/feeds.py` | RSS parsing + HTML scraping (BeautifulSoup4), per-source health tracking |
 | `application/summarize.py` | Content gate → relevance filter → rank/cap (editorial tie call) → summarize → review → shorten; every step but the gate on Bedrock |
 | `adapters/bedrock.py` | Bedrock model capability registry + LangChain chat-model construction, cost-attribution profiles |
-| `domain/quality_metrics.py` | Deterministic output-quality rubric (pure functions) |
-| `domain/eval_metrics.py` | Filtering-score metrics (pure functions) |
 | `adapters/rendering.py` | HTML generation with Jinja2 (responsive, dark-mode, localized, size-checked) |
 | `adapters/aws.py` | S3, SES, SNS, SSM, and Batch operations |
 
@@ -224,15 +222,12 @@ make check                   # the CI gate: lock files, ruff, mypy, import contr
                              # the offline test suite with coverage, the filter eval dry run
 make lock                    # after editing dependencies in pyproject.toml
 
-# Output-quality rubric over a generated run: deterministic, offline and free
-# (--regenerate makes Bedrock calls). Each dimension maps onto one prompt rule;
-# dimensions and scoring are in design.md §10. --compare diffs two runs.
-uv run python scripts/eval_summary_quality.py --date 2026-08-19
-uv run python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
-
-# A/B a prompt edit on identical input: re-summarize a past run's stored articles
-# with the current prompt and diff the rubric. COSTS MONEY (one call per article).
-uv run python scripts/eval_summary_quality.py --regenerate 2026-08-19
+# Judge a prompt or model change for the summaries (write and judge COST MONEY): the same
+# sent articles written both ways, checked against their sources and compared blind.
+uv run python scripts/compare_summaries.py collect
+uv run python scripts/compare_summaries.py write --label before   # then edit
+uv run python scripts/compare_summaries.py write --label after
+uv run python scripts/compare_summaries.py judge before after
 
 # Filter eval set: a free dry run (CI runs it), or live with a gate of on-anchor
 # 99%, min_score decision >= 90% and included-topic recall >= 75% (COSTS MONEY).

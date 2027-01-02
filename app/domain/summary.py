@@ -32,11 +32,30 @@ from app.domain.constants import (
 )
 from app.domain.post import Post, is_safe_url, product_key, relevance_key
 
-# The terminal-colon rule lives in ``quality_metrics`` so the corrector below and
-# the rubric that scores it share one pattern and cannot disagree.
-from app.domain.quality_metrics import KO_TERMINAL_COLON
-
 logger = logging.getLogger(__name__)
+
+# The most visible characters a summary may have; the prompt states the same number.
+# There is no minimum: a short article deserves a short summary.
+SUMMARY_MAX_CHARS: int = 6000
+
+# A Korean sentence that ends in a colon instead of a period. Only where the colon
+# closes the element (a tag or the end follows), and not where it introduces a list,
+# which markdown renders after the closing tag.
+KO_TERMINAL_COLON = re.compile(
+    r"([다요죠]):(?=\s*(?:<|$))(?!\s*(?:(?:</[^>]+>|<br\s*/?>)\s*)*<[uo]l\b)"
+)
+
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def is_korean(text: str, threshold: float = 0.1) -> bool:
+    """Whether ``text`` is Korean prose, by Hangul share of its non-space characters.
+
+    Stored summaries run from 0.41 to 0.89 and an English one is 0. The threshold sits
+    far below that, because Korean technical prose may be heavy on identifiers and units.
+    """
+    dense = [c for c in text if not c.isspace()]
+    return bool(dense) and len(_HANGUL.findall(text)) / len(dense) >= threshold
 
 
 class SummarizerConfig:

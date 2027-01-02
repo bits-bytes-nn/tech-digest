@@ -133,7 +133,7 @@ ignore = [
 # attributes (input/output_variables) that are class-level by design.
 "app/application/prompts/prompts.py" = ["E501", "RUF001"]
 # σ (sigma) is intentional in the report table header (standard deviation).
-"app/domain/eval_metrics.py" = ["RUF001"]
+"scripts/filter_metrics.py" = ["RUF001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]

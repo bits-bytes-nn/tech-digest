@@ -83,8 +83,6 @@ import-linter 계약(`make imports`)이 이 규칙을 검사합니다([design.md
 | `adapters/feeds.py` | RSS 파싱 + HTML 스크레이핑(BeautifulSoup4), 소스별 헬스 추적 |
 | `application/summarize.py` | 콘텐츠 게이트 → 관련성 필터 → 랭킹/캡(동점 편집 순위) → 요약 → 검토 → 축약. 게이트를 뺀 단계는 Bedrock 호출 |
 | `adapters/bedrock.py` | Bedrock 모델 역량 레지스트리 + LangChain 채팅 모델 생성, 비용 귀속 프로파일 |
-| `domain/quality_metrics.py` | 결정적 출력 품질 루브릭 (순수 함수) |
-| `domain/eval_metrics.py` | 필터 점수 지표 (순수 함수) |
 | `adapters/rendering.py` | Jinja2 기반 HTML 생성(반응형, 다크모드, 현지화, 크기 검사) |
 | `adapters/aws.py` | S3, SES, SNS, SSM, Batch 연동 |
 
@@ -217,15 +215,12 @@ make check                   # CI 게이트: 잠금 파일, ruff, mypy, 임포�
                              # 커버리지를 포함한 오프라인 테스트, 필터 평가 드라이런
 make lock                    # pyproject.toml의 의존성을 고친 뒤
 
-# 생성된 실행 결과에 대한 출력 품질 루브릭. 결정적이고 오프라인이며 무료입니다
-# (--regenerate만 Bedrock을 호출). 차원마다 프롬프트 규칙 하나에 대응하고, 차원과
-# 채점 방식은 design.md §10에 있습니다. --compare는 두 실행을 비교합니다.
-uv run python scripts/eval_summary_quality.py --date 2026-08-19
-uv run python scripts/eval_summary_quality.py --compare 2026-08-18 2026-08-19
-
-# 프롬프트 수정을 같은 입력으로 A/B: 과거 실행에 저장된 기사를 현재 프롬프트로 다시
-# 요약해 루브릭을 비교합니다. 비용이 발생합니다(기사당 호출 1회).
-uv run python scripts/eval_summary_quality.py --regenerate 2026-08-19
+# 요약의 프롬프트나 모델 변경을 판정(write와 judge는 비용 발생): 발행한 글을 두 가지로 요약해
+# 원문과 대조하고 이름을 가려 비교합니다.
+uv run python scripts/compare_summaries.py collect
+uv run python scripts/compare_summaries.py write --label before   # 그다음 수정
+uv run python scripts/compare_summaries.py write --label after
+uv run python scripts/compare_summaries.py judge before after
 
 # 필터 평가셋: 무료 드라이런(CI가 실행), 또는 실제 호출(비용 발생). 실제 호출의 기준은
 # 앵커 준수 99% 이상, min_score 결정 90% 이상, 포함 주제 재현율 75% 이상입니다.
