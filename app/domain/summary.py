@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from html import escape, unescape
 from typing import Any, ClassVar, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import markdown
 from bs4 import (
@@ -172,36 +172,28 @@ def _safe_anchor(url: str, text: str) -> str:
 
 
 def _normalize_urls(urls_input: Any) -> list[str]:
-    # Each entry becomes a sanitized <a> tag; entries whose URL is missing or
-    # uses a non-allow-listed scheme are dropped rather than rendered.
-    if isinstance(urls_input, str):
-        markdown_links = re.findall(r"\[(.*?)]\((.*?)\)", urls_input)
-        if markdown_links:
-            return [
-                _safe_anchor(url, desc)
-                for desc, url in markdown_links
-                if is_safe_url(url)
-            ]
-        raw_items = [url.strip() for url in urls_input.split(",") if url.strip()]
-    elif isinstance(urls_input, list):
-        raw_items = [item.strip() for item in urls_input if isinstance(item, str)]
-    else:
-        return []
+    """Each reference as a sanitized ``<a>``; one without a safe URL is dropped."""
+    text = ", ".join(urls_input) if isinstance(urls_input, list) else str(urls_input)
+    # Parsed, not split on commas: a link's own text may hold one.
+    anchors = BeautifulSoup(text, "html.parser").find_all("a") if "<a" in text else []
+    found = [(str(a.get("href", "")), a.get_text(strip=True)) for a in anchors]
+    found = found or [(u, d) for d, u in re.findall(r"\[(.*?)]\((.*?)\)", text)]
+    found = found or [(item.strip(), "") for item in text.split(",")]
+    return [_safe_anchor(url, label or url) for url, label in found if is_safe_url(url)]
 
-    sanitized: list[str] = []
-    for item in raw_items:
-        # An item may already be an <a> tag (the prompt asks for HTML links) or a
-        # bare URL. Parse out href/text, validate the scheme, re-emit escaped.
-        if "<a" in item.lower():
-            anchor = BeautifulSoup(item, "html.parser").find("a")
-            # bs4's .get may return a list for multi-valued attrs; coerce to str.
-            href = str(anchor.get("href", "")) if anchor else ""
-            text = anchor.get_text(strip=True) if anchor else ""
-            if is_safe_url(href):
-                sanitized.append(_safe_anchor(href, text or href))
-        elif is_safe_url(item):
-            sanitized.append(_safe_anchor(item, item))
-    return sanitized
+
+def without_self_links(urls: list[str], article_link: str) -> list[str]:
+    """``urls`` minus the article itself, which the card's own button opens."""
+
+    def page(url: str) -> tuple[str, str]:
+        parts = urlsplit(url)
+        return parts.netloc.lower(), parts.path.rstrip("/")
+
+    def href(anchor: str) -> str:
+        link = BeautifulSoup(anchor, "html.parser").find("a")
+        return str(link.get("href", "")) if link else ""
+
+    return [u for u in urls if page(href(u)) != page(article_link)]
 
 
 # Prefixes of the filtered-out reasons that mean a model call FAILED, as opposed

@@ -404,6 +404,20 @@ class TestWaitForBatchJob:
         assert DEFAULT_BATCH_TIMEOUT > longest_job_seconds
 
 
+class TestPlainTextPart:
+    def test_titles_are_set_off_and_captions_go_with_their_images(self):
+        text = html_to_text(
+            "<h2>First</h2><p>intro</p><h3>Section</h3><figure><img src='x'>"
+            "<figcaption>the circled one</figcaption></figure><p>body</p>"
+            "<h2>Second</h2><p><a href='mailto:me@example.com'>me@example.com</a></p>"
+        )
+        rule = "-" * 40
+        assert text == (
+            f"{rule}\nFirst\n\nintro\n\nSection\n\nbody\n\n"
+            f"{rule}\nSecond\n\nme@example.com\n"
+        )
+
+
 # --------------------------------------------------------------------------- #
 # S3ObjectStore
 # --------------------------------------------------------------------------- #

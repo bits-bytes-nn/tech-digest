@@ -3,6 +3,9 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2027-01-02: Korean text no longer breaks inside words, the whole "원문 보기" button can be tapped, tables
+  are smaller on a phone, and the article itself is not listed as further reading. The plain-text part sets
+  its titles off.
 - 2026-12-31: a rerun sends the issue that was already built to the readers still owed, instead of writing a
   new one; it no longer drops served readers from the ledger, and two runs of one issue cannot both mail
   the list. Unusable lines in the recipients file and a ledger that could not be written are reported.
