@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.domain.eval_metrics import (
+from scripts.filter_metrics import (
     ArticleScoreStats,
     band_of_score,
     build_report,
@@ -15,7 +15,7 @@ from app.domain.eval_metrics import (
 
 class TestIsAnchor:
     def test_every_anchor_is_one(self):
-        from app.domain.eval_metrics import ANCHOR_BANDS
+        from scripts.filter_metrics import ANCHOR_BANDS
 
         for s in ANCHOR_BANDS:
             assert is_anchor(s), s
@@ -46,7 +46,7 @@ class TestBandOfScore:
 
         from app.application.prompts.prompts import FilteringPrompt
         from app.domain.constants import FilteringCriteria
-        from app.domain.eval_metrics import ANCHOR_BANDS
+        from scripts.filter_metrics import ANCHOR_BANDS
 
         template = FilteringPrompt._human_prompt_template[FilteringCriteria(criteria)]
         stated = {float(m) for m in re.findall(r"- \*\*(\d\.\d\d)\*\* —", template)}
@@ -82,7 +82,7 @@ class TestBandOfScore:
         """Reproducibility is measured as band stability plus bounded spread,
         because models from Sonnet 5 on expose no sampling controls and so cannot
         be asked for byte-identical repeats."""
-        from app.domain.eval_metrics import build_report
+        from scripts.filter_metrics import build_report
 
         report = build_report(
             # a: varies but never leaves its band. b: varies across bands.
@@ -94,7 +94,7 @@ class TestBandOfScore:
         assert report.determinism_rate == 0.0
 
     def test_band_stability_is_all_repeats_not_just_the_mean(self):
-        from app.domain.eval_metrics import build_report
+        from scripts.filter_metrics import build_report
 
         # Mean 0.70 lands in "strong", but one repeat did not — band_match would
         # call this a pass while band_stability correctly does not.
@@ -179,7 +179,7 @@ class TestBandsHaveNoSecondScale:
         assert band_of_score(0.25) == "reject"  # between 0.35 weak / 0.15 reject
 
     def test_a_score_reads_as_its_nearest_anchor(self):
-        from app.domain.eval_metrics import ANCHOR_BANDS
+        from scripts.filter_metrics import ANCHOR_BANDS
 
         for anchor, band in ANCHOR_BANDS.items():
             assert band_of_score(anchor) == band, anchor
@@ -201,7 +201,7 @@ class TestWhatShips:
 
     @staticmethod
     def _report(*stats):
-        from app.domain.eval_metrics import EvalReport
+        from scripts.filter_metrics import EvalReport
 
         return EvalReport(stats=[ArticleScoreStats(*s) for s in stats])
 
@@ -222,7 +222,7 @@ class TestWhatShips:
         assert report.included_recall == 0.0
 
     def test_a_band_straddling_the_threshold_implies_no_decision(self):
-        from app.domain.eval_metrics import expected_pass
+        from scripts.filter_metrics import expected_pass
 
         # "moderate" holds 0.60 and 0.50, one on each side of 0.55.
         assert expected_pass("moderate", 0.55) is None
@@ -249,7 +249,7 @@ class TestEvalSets:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def test_labels_are_bands_and_ids_unique(self, eval_set):
-        from app.domain.eval_metrics import ANCHOR_BANDS
+        from scripts.filter_metrics import ANCHOR_BANDS
 
         # The filter sees the URL in production, so every item carries one.
         assert all(

@@ -34,8 +34,8 @@ import sys
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
-from app.domain.eval_metrics import ANCHOR_BANDS, build_report
 from app.logger import logger
+from scripts.filter_metrics import ANCHOR_BANDS, build_report
 
 EVAL_DIR = Path(__file__).resolve().parent.parent / "tests" / "eval_data"
 # One set per filtering criteria; each file names the criteria it scores with.

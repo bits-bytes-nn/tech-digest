@@ -146,7 +146,7 @@ def score(
     )
     session = boto3.Session(
         region_name=config.resources.bedrock_region_name,
-        # '' means the ambient credentials, as in eval_filtering.py.
+        # '' means the ambient credentials, as in the other scripts.
         profile_name=(profile if profile is not None else config.resources.profile_name)
         or None,
     )
@@ -190,10 +190,13 @@ def _load_scores(stage: str, label: str, variant: str) -> dict[str, dict[str, An
     return {r["link"]: r for r in json.loads(path.read_text(encoding="utf-8"))}
 
 
-def _lineup(candidates: list[dict[str, Any]], scores: dict, settings: Any) -> list:
-    """The posts the pipeline would ship for one week, using its own selection."""
+def _lineup(
+    candidates: list[dict[str, Any]], scores: dict, settings: Any
+) -> tuple[list, int]:
+    """The week's line-up by the pipeline's own selection, and how many of its places
+    the pipeline would fill by the editorial ranking, a model call not made here."""
     from app.domain.post import Post
-    from app.domain.summary import select_for_digest
+    from app.domain.summary import editorial_candidates, select_for_digest
 
     posts = []
     for c in candidates:
@@ -216,14 +219,16 @@ def _lineup(candidates: list[dict[str, Any]], scores: dict, settings: Any) -> li
             "These scores predate the product label: the line-up ignores "
             "max_per_product and impact, unlike the pipeline's."
         )
-    return select_for_digest(
+    lineup = select_for_digest(
         posts, settings.max_posts, settings.max_per_source, settings.max_per_product
     )
+    _, open_places = editorial_candidates(posts, lineup)
+    return lineup, open_places if settings.editorial_ranking else 0
 
 
 def compare(stage: str, before: str, after: str) -> int:
     from app.application.summarize import SummarizerSettings
-    from app.domain.eval_metrics import band_of_score, is_anchor
+    from scripts.filter_metrics import band_of_score, is_anchor
 
     config = _config(stage)
     settings = SummarizerSettings.model_validate(config.summarization.model_dump())
@@ -244,14 +249,23 @@ def compare(stage: str, before: str, after: str) -> int:
     changed_weeks = 0
     for week in sorted({c["week"] for c in candidates}, reverse=True):
         pool = [c for c in candidates if c["week"] == week]
-        a = [p.link for p in _lineup(pool, runs[before], settings)]
-        b = [p.link for p in _lineup(pool, runs[after], settings)]
+        (one, open_a), (two, open_b) = (
+            _lineup(pool, runs[label], settings) for label in (before, after)
+        )
+        a, b = [p.link for p in one], [p.link for p in two]
         if set(a) == set(b):
             note = "same line-up" if a == b else "same posts, re-ordered"
             print(f"\n{week}: {note} ({len(a)} post(s))")
+        else:
+            changed_weeks += 1
+            print(f"\n{week}: line-up changed")
+        if open_a or open_b:
+            print(
+                f"  tied at the cut: the live ranking call decides {open_a} -> {open_b} "
+                "place(s), filled by date here"
+            )
+        if set(a) == set(b):
             continue
-        changed_weeks += 1
-        print(f"\n{week}: line-up changed")
         for link in dict.fromkeys(a + b):
             mark = "=" if link in a and link in b else ("-" if link in a else "+")
             sa = runs[before].get(link, {})
