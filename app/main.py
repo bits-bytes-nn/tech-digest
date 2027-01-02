@@ -231,7 +231,7 @@ def _build_issue(
             raise
         newsletter_path, archived = stored, True
     if alarms:
-        if not archived:
+        if not archived and not test_run:
             send_unarchived_issue_alert(alarms, project, date_suffix)
         maybe_send_clipped_newsletter_alert(
             alarms, project, newsletter_path, len(posts)

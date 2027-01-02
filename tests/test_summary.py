@@ -606,6 +606,8 @@ class TestTextThatLooksLikeATag:
                 "a < b, 문서는 <https://x.example/a>",
             ),
             ("<section><p>본문</p></section>", "본문"),
+            ("<table><caption>표 1</caption></table>", "표 1"),
+            ('<picture><source srcset="https://a/b.webp"></picture>', ""),
             ("<p>이미 &lt;escaped&gt;</p>", "이미 <escaped>"),
             ("<p>본문</p></think>", "본문"),
         ],

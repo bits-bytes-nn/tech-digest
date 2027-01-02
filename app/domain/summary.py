@@ -22,7 +22,6 @@ from bs4 import (
     NavigableString,
     ProcessingInstruction,
 )
-from markdown.core import BLOCK_LEVEL_ELEMENTS
 from pydantic import BaseModel, Field, field_validator
 
 from app.domain.constants import (
@@ -241,7 +240,128 @@ MODEL_FAILURE_PREFIXES: tuple[str, ...] = (
 
 
 _TAG_START = re.compile(r"<(?![!?]|/[A-Za-z])(?:([A-Za-z][A-Za-z0-9_-]*)(?=[\s/>]))?")
-_HTML_TAGS = SummarizerConfig.ALLOWED_HTML_TAGS | set(BLOCK_LEVEL_ELEMENTS)
+# The elements of the HTML standard, and the <font> and <center> that old pages use.
+_HTML_TAGS: frozenset[str] = frozenset(
+    [
+        "a",
+        "abbr",
+        "address",
+        "area",
+        "article",
+        "aside",
+        "audio",
+        "b",
+        "base",
+        "bdi",
+        "bdo",
+        "blockquote",
+        "body",
+        "br",
+        "button",
+        "canvas",
+        "caption",
+        "center",
+        "cite",
+        "code",
+        "col",
+        "colgroup",
+        "data",
+        "datalist",
+        "dd",
+        "del",
+        "details",
+        "dfn",
+        "dialog",
+        "div",
+        "dl",
+        "dt",
+        "em",
+        "embed",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "font",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hgroup",
+        "hr",
+        "html",
+        "i",
+        "iframe",
+        "img",
+        "input",
+        "ins",
+        "kbd",
+        "label",
+        "legend",
+        "li",
+        "link",
+        "main",
+        "map",
+        "mark",
+        "math",
+        "menu",
+        "meta",
+        "meter",
+        "nav",
+        "noscript",
+        "object",
+        "ol",
+        "optgroup",
+        "option",
+        "output",
+        "p",
+        "param",
+        "picture",
+        "pre",
+        "progress",
+        "q",
+        "rp",
+        "rt",
+        "ruby",
+        "s",
+        "samp",
+        "script",
+        "search",
+        "section",
+        "select",
+        "slot",
+        "small",
+        "source",
+        "span",
+        "strong",
+        "style",
+        "sub",
+        "summary",
+        "sup",
+        "svg",
+        "table",
+        "tbody",
+        "td",
+        "template",
+        "textarea",
+        "tfoot",
+        "th",
+        "thead",
+        "time",
+        "title",
+        "tr",
+        "track",
+        "u",
+        "ul",
+        "var",
+        "video",
+        "wbr",
+    ]
+)
 
 
 def escape_non_markup(text: str, tags: Iterable[str] = ()) -> str:
@@ -250,7 +370,8 @@ def escape_non_markup(text: str, tags: Iterable[str] = ()) -> str:
 
     A model writes ``s3://<your-bucket>/a`` or ``n<k`` unescaped now and then. Parsed as
     HTML that is an unknown tag, and the sanitizer drops it, or everything up to the
-    next ``>``, without a trace. A closing tag hides nothing and is left to the parser.
+    next ``>``, without a trace. A closing tag hides nothing but
+    itself and is left to the parser: models leave a stray ``</think>`` behind.
     """
     markup = _HTML_TAGS | set(tags)
 

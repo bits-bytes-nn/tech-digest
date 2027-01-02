@@ -212,12 +212,14 @@ def a_week_without_posts_is_reported() -> None:
 
 
 def a_test_send_leaves_no_trace_on_the_issue() -> None:
-    with World(_articles(), READERS) as world:
+    archive = ARCHIVE.replace("newsletters/", "newsletters/tests/")
+    with World(_articles(), READERS, denied_keys={archive}) as world:
         code, log = _run(world, "--recipients", "me@example.com")
     assert code == 0, log[-3000:]
     assert [to for to, _ in world.mails] == ["me@example.com"]
     assert LEDGER not in world.objects and ARCHIVE not in world.objects
     assert "RUN_STARTED" not in log
+    assert not world.alerts, "nothing about the issue went wrong"
 
 
 # The mail at two widths, as frames of one page, with what the browser laid out. Frames,
