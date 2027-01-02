@@ -94,12 +94,10 @@ class LanguageModelId(str, Enum):
 class LocalPaths(str, Enum):
     ARTICLES_DIR = "articles"
     ASSETS_DIR = "assets"
-    INPUTS_DIR = "inputs"
     LOGS_DIR = "logs"
     OUTPUTS_DIR = "outputs"
     TEMPLATES_DIR = "templates"
     ARTICLE_FILE = "article.html"
-    GREETING_FILE = "greeting.txt"
     LOGS_FILE = "logs.txt"
     RECIPIENTS_FILE = "recipients.txt"
     TEMPLATE_FILE = "template.html"

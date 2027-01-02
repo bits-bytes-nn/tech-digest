@@ -1,16 +1,16 @@
-"""NewsletterBuilder integration: how the digest's article JSON becomes an
-ordered, localized issue. Exercises the real templates against real files.
-"""
+"""NewsletterBuilder integration: how the written posts become an issue, through the
+real templates."""
 
 from __future__ import annotations
 
-import json
+from datetime import UTC, datetime
 from typing import ClassVar
 
 import pytest
 
 from app.adapters.rendering import NewsletterBuilder
 from app.domain.newsletter import BuildConfiguration
+from app.domain.post import Post
 
 LOGOS = {
     "aws": "https://cdn.example.com/aws.png",
@@ -20,36 +20,22 @@ LOGOS = {
 }
 
 
-def _write_post(
-    directory, *, title, source, score, published, summary=None, impact=None
-):
-    payload = {
-        "title": title,
-        "link": f"https://example.com/{title.replace(' ', '-')}",
-        "published_date": published,
-        "summary": summary or f"<h3>📌 개요</h3><p>{'내용 ' * 80}</p>",
-        "one_liner": f"{title} 의 핵심 한 줄입니다.",
-        "source": source,
-        "tags": ["Tag"],
-        "urls": [],
-        "score": score,
-    }
-    if impact is not None:
-        payload["impact"] = impact
-    path = directory / f"{source}-{title.replace(' ', '_')}.json"
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+def _post(title: str, source: str = "aws", **fields) -> Post:
+    return Post(
+        title=title,
+        link=f"https://example.com/{title.replace(' ', '-')}",
+        published_date=datetime(2026, 5, 31, tzinfo=UTC),
+        source=source,
+        summary=fields.pop("summary", f"<h3>📌 개요</h3><p>{'내용 ' * 80}</p>"),
+        one_liner=f"{title} 의 핵심 한 줄입니다.",
+        score=fields.pop("score", 0.85),
+        **fields,
+    )
 
 
 @pytest.fixture
-def digest_dirs(tmp_path):
-    inputs = tmp_path / "inputs"
-    (inputs / "2026-06-01").mkdir(parents=True)
-    outputs = tmp_path / "outputs"
-    return inputs, outputs
-
-
-def _builder(inputs, outputs, templates_dir):
-    return NewsletterBuilder(inputs, outputs, templates_dir, logos=LOGOS)
+def builder(tmp_path, templates_dir):
+    return NewsletterBuilder(tmp_path / "outputs", templates_dir, logos=LOGOS)
 
 
 def _config(**overrides) -> BuildConfiguration:
@@ -65,164 +51,37 @@ def _config(**overrides) -> BuildConfiguration:
     return BuildConfiguration(**(base | overrides))
 
 
-class TestLogoFallback:
-    def test_a_logo_map_without_unknown_still_builds(self, digest_dirs, templates_dir):
+class TestCards:
+    def test_a_logo_map_without_unknown_still_builds(self, tmp_path, templates_dir):
         # The fallback was looked up eagerly, so a map without "unknown" raised
         # KeyError for EVERY article and the run failed after all its LLM spend.
-        inputs, outputs = digest_dirs
-        _write_post(
-            inputs / "2026-06-01",
-            title="A Post",
-            source="aws",
-            score=0.8,
-            published="2026-06-01",
-        )
         builder = NewsletterBuilder(
-            inputs, outputs, templates_dir, logos={"google": "https://x/g.png"}
+            tmp_path, templates_dir, logos={"google": "https://x/g.png"}
         )
-        [article] = builder._load_articles("2026-06-01")
-        assert article.thumbnail == ""
+        path, _ = builder.build([_post("A Post")], _config())
+        assert "A Post" in path.read_text(encoding="utf-8")
 
-
-class TestArticleOrdering:
-    """The filtering stage pays to rank posts by relevance; presentation must not
-    throw that ranking away. Sorting by publication date did exactly that — a
-    weekly window puts almost every post on the same day or two, so ties fell
-    back to glob (filename) order and routinely buried the top-scored piece."""
-
-    def test_highest_score_leads_the_issue(self, digest_dirs, templates_dir):
-        inputs, outputs = digest_dirs
-        day = inputs / "2026-06-01"
-        # Deliberately written so alphabetical filename order (aws < google <
-        # meta) disagrees with relevance order.
-        _write_post(
-            day, title="Weak AWS Post", source="aws", score=0.70, published="2026-06-01"
-        )
-        _write_post(
-            day,
-            title="Mid Google Post",
-            source="google",
-            score=0.80,
-            published="2026-06-01",
-        )
-        _write_post(
-            day,
-            title="Best Meta Post",
-            source="meta",
-            score=0.90,
-            published="2026-06-01",
-        )
-
-        builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01")
-        assert [a.title for a in articles] == [
-            "Best Meta Post",
-            "Mid Google Post",
-            "Weak AWS Post",
-        ]
-
-    def test_recency_breaks_score_ties(self, digest_dirs, templates_dir):
-        inputs, outputs = digest_dirs
-        day = inputs / "2026-06-01"
-        _write_post(
-            day, title="Older", source="aws", score=0.85, published="2026-05-28"
-        )
-        _write_post(
-            day, title="Newer", source="aws", score=0.85, published="2026-06-01"
-        )
-        builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01")
-        assert [a.title for a in articles] == ["Newer", "Older"]
-
-    def test_impact_breaks_score_ties_before_recency(self, digest_dirs, templates_dir):
-        # The same key the selection ranks with, saved with the post.
-        inputs, outputs = digest_dirs
-        day = inputs / "2026-06-01"
-        _write_post(
-            day,
-            title="Minor",
-            source="aws",
-            score=0.95,
-            published="2026-06-01",
-            impact=1,
-        )
-        _write_post(
-            day,
-            title="Major",
-            source="aws",
-            score=0.95,
-            published="2026-05-28",
-            impact=3,
-        )
-        builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01")
-        assert [a.title for a in articles] == ["Major", "Minor"]
-
-    def test_rendered_issue_shows_the_lead_article_first(
-        self, digest_dirs, templates_dir
-    ):
-        inputs, outputs = digest_dirs
-        day = inputs / "2026-06-01"
-        _write_post(
-            day, title="Weak AWS Post", source="aws", score=0.70, published="2026-06-01"
-        )
-        _write_post(
-            day,
-            title="Best Meta Post",
-            source="meta",
-            score=0.90,
-            published="2026-06-01",
-        )
-        builder = _builder(inputs, outputs, templates_dir)
-        path, _ = builder.build(_config())
+    def test_the_cards_keep_the_order_of_the_line_up(self, builder):
+        # The line-up is already ranked; ordering again by another key would bury
+        # the top pick.
+        posts = [_post("Lead", score=0.7), _post("Second", score=0.9)]
+        path, _ = builder.build(posts, _config())
         html = path.read_text(encoding="utf-8")
-        assert html.index("Best Meta Post") < html.index("Weak AWS Post")
+        assert html.index(">Lead<") < html.index(">Second<")
 
+    def test_reading_time_is_measured_on_the_summary(self, builder):
+        post = _post("A Post", summary="<p>" + "가" * 900 + "</p>")
+        path, _ = builder.build([post], _config())
+        assert "읽는 시간 2분" in path.read_text(encoding="utf-8")
 
-class TestBuildOutputs:
-    def test_reading_time_injected(self, digest_dirs, templates_dir):
-        inputs, outputs = digest_dirs
-        day = inputs / "2026-06-01"
-        _write_post(
-            day,
-            title="A Post",
-            source="aws",
-            score=0.85,
-            published="2026-06-01",
-            summary="<p>" + "가" * 900 + "</p>",
-        )
-        builder = _builder(inputs, outputs, templates_dir)
-        ko = builder._load_articles("2026-06-01")
-        assert ko[0].reading_minutes == 2
-
-    def test_filename_carries_stage_date_and_language(self, digest_dirs, templates_dir):
-        inputs, outputs = digest_dirs
-        _write_post(
-            inputs / "2026-06-01",
-            title="A Post",
-            source="aws",
-            score=0.85,
-            published="2026-06-01",
-        )
-        builder = _builder(inputs, outputs, templates_dir)
-        path, _ = builder.build(_config(stage="prod"))
+    def test_filename_carries_stage_date_and_language(self, builder):
+        path, _ = builder.build([_post("A Post")], _config(stage="prod"))
         assert path.name == "newsletter-prod-2026-06-01-ko.html"
 
-    def test_missing_input_dir_yields_no_articles(self, digest_dirs, templates_dir):
-        inputs, outputs = digest_dirs
-        builder = _builder(inputs, outputs, templates_dir)
-        assert builder._load_articles("2099-01-01") == []
-
-    def test_unparseable_article_file_skipped_not_fatal(
-        self, digest_dirs, templates_dir
-    ):
-        inputs, outputs = digest_dirs
-        day = inputs / "2026-06-01"
-        _write_post(day, title="Good", source="aws", score=0.85, published="2026-06-01")
-        (day / "broken.json").write_text("{not json", encoding="utf-8")
-        builder = _builder(inputs, outputs, templates_dir)
-        articles = builder._load_articles("2026-06-01")
-        assert [a.title for a in articles] == ["Good"]
+    def test_no_posts_fails_the_build(self, builder):
+        # Rather than mail a header and a footer around nothing.
+        with pytest.raises(ValueError, match="empty newsletter"):
+            builder.build([], _config())
 
 
 class TestChromeDefaultsAreReachable:
@@ -267,10 +126,7 @@ class TestChromeDefaultsAreReachable:
         captured = {}
 
         class _Builder:
-            def __init__(self, *a, **k):
-                pass
-
-            def build(self, build_config):
+            def build(self, posts, build_config):
                 captured["config"] = build_config
                 return tmp_path / "out.html", []
 
@@ -288,9 +144,8 @@ class TestChromeDefaultsAreReachable:
                 logos: ClassVar[dict[str, str]] = {}
 
         pipeline._build_newsletter(
-            _Builder,
-            tmp_path / "inputs" / "2026-08-19",
-            tmp_path,
+            _Builder(),
+            [],
             "2026-08-19",
             "intro",
             _Cfg(),
@@ -300,13 +155,3 @@ class TestChromeDefaultsAreReachable:
             == BuildConfiguration.model_fields["header_title"].default
         )
         assert captured["config"].first_section_intro == "intro"
-
-
-class TestNothingToRender:
-    def test_no_loadable_article_fails_the_build(self, digest_dirs, templates_dir):
-        # Every article file is invalid: the build must fail rather than mail a
-        # header and a footer around nothing.
-        inputs, outputs = digest_dirs
-        (inputs / "2026-06-01" / "broken.json").write_text("{not json", "utf-8")
-        with pytest.raises(ValueError, match="empty newsletter"):
-            _builder(inputs, outputs, templates_dir).build(_config())

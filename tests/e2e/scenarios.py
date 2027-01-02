@@ -12,9 +12,12 @@ import base64
 import email
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
@@ -209,6 +212,58 @@ def a_test_send_leaves_no_trace_on_the_issue() -> None:
     assert "RUN_STARTED" not in log
 
 
+# The mail at two widths, as frames of one page, with what the browser laid out. Frames,
+# because a headless window cannot be as narrow as a phone.
+MEASURE = """<body><script>
+const mail = %s;
+Promise.all([375, 1000].map(width => new Promise(done => {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = `width:${width}px;height:900px;border:0`;
+  frame.srcdoc = mail;
+  frame.onload = () => {
+    const page = frame.contentDocument;
+    done({
+      width,
+      content: page.documentElement.scrollWidth,
+      button: page.querySelector("td.cta-button a").getBoundingClientRect().height,
+    });
+  };
+  document.body.append(frame);
+}))).then(sizes => document.body.innerText = "SIZES" + JSON.stringify(sizes) + "END");
+</script></body>"""
+
+
+def the_mail_fits_a_phone_and_a_desktop() -> None:
+    names = ("google-chrome-stable", "google-chrome", "chromium")
+    mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    chrome = next(filter(shutil.which, (*names, mac)), None)
+    if chrome is None:
+        raise unittest.SkipTest("no Chrome")
+    with World(_articles(), READERS) as world:
+        code, log = _run(world)
+        assert code == 0, log[-3000:]
+        html = _parts(world.mails[0][1])[1]["text/html"]
+        with tempfile.TemporaryDirectory() as root:
+            page = Path(root) / "page.html"
+            mail = json.dumps(html).replace("</", "<\\/")
+            page.write_text(MEASURE % mail, encoding="utf-8")
+            dom = subprocess.run(
+                [
+                    *(chrome, "--headless=new", "--no-sandbox"),
+                    *("--disable-dev-shm-usage", f"--user-data-dir={root}/profile"),
+                    *("--virtual-time-budget=10000", "--dump-dom", page.as_uri()),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            ).stdout
+    found = re.search(r"SIZES(.*?)END", dom)
+    assert found, dom[-2000:]
+    for size in json.loads(found[1]):
+        assert size["content"] <= size["width"], f"scrolls sideways: {size}"
+        assert size["button"] >= 40, f"too small to tap: {size}"
+
+
 SCENARIOS = (
     the_issue_reaches_every_reader,
     a_dead_source_costs_its_posts_and_not_the_issue,
@@ -218,6 +273,7 @@ SCENARIOS = (
     a_broken_line_in_the_list_is_reported,
     a_week_without_posts_is_reported,
     a_test_send_leaves_no_trace_on_the_issue,
+    the_mail_fits_a_phone_and_a_desktop,
 )
 
 if __name__ == "__main__":

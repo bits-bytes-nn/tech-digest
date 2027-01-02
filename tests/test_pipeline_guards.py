@@ -99,7 +99,7 @@ class TestAlertsNeverAbortDelivery:
 
 
 class TestGreetingFailureKeepsTheIssue:
-    def test_the_fixed_intro_is_used(self, monkeypatch, tmp_path):
+    def test_the_fixed_intro_is_used(self, monkeypatch):
         class _FailingGreeter:
             def __init__(self, *args, **kwargs):
                 pass
@@ -108,26 +108,17 @@ class TestGreetingFailureKeepsTheIssue:
                 raise RuntimeError("Bedrock unavailable")
 
         monkeypatch.setattr(pipeline, "Greeter", _FailingGreeter)
-        monkeypatch.setattr(
-            pipeline,
-            "_save_greeting_to_file",
-            lambda *a: pytest.fail("nothing to save"),
-        )
 
         class _Config:
             class summarization:
                 greeting_model_id = "unused"
 
-        intro = pipeline._generate_greeting(
-            [], "2026-10-10", _Config(), lambda: None, tmp_path
-        )
+        intro = pipeline._generate_greeting([], "2026-10-10", _Config(), lambda: None)
         assert intro == pipeline.FALLBACK_INTRO
 
 
 class TestGreetingContext:
-    def test_the_greeting_sees_the_summary_opening_not_only_the_lede(
-        self, monkeypatch, tmp_path
-    ):
+    def test_the_greeting_sees_the_summary_opening_not_only_the_lede(self, monkeypatch):
         from app.domain.post import Post
 
         seen = {}
@@ -141,7 +132,6 @@ class TestGreetingContext:
                 return "hi"
 
         monkeypatch.setattr(pipeline, "Greeter", _Greeter)
-        monkeypatch.setattr(pipeline, "_save_greeting_to_file", lambda *a: None)
 
         class _Config:
             class summarization:
@@ -154,9 +144,7 @@ class TestGreetingContext:
             one_liner="Image pulls drop from minutes to seconds.",
             summary="<h3>📌 개요</h3><p>Lazy loading <em>starts</em> jobs early.</p><p>x</p>",
         )
-        pipeline._generate_greeting(
-            [post], "2026-10-31", _Config(), lambda: None, tmp_path
-        )
+        pipeline._generate_greeting([post], "2026-10-31", _Config(), lambda: None)
         assert "Image pulls drop from minutes to seconds." in seen["context"]
         assert "summary opening: Lazy loading starts jobs early." in seen["context"]
 

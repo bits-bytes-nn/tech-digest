@@ -265,13 +265,9 @@ def _report_delivery(
     )
 
 
-def _newsletter_builder(
-    config: Config, inputs_dir: Path, outputs_dir: Path
-) -> NewsletterBuilder:
-    """The renderer for one run's saved posts, with this deployment's templates and
-    logos."""
+def _newsletter_builder(config: Config, outputs_dir: Path) -> NewsletterBuilder:
+    """The renderer with this deployment's templates and logos."""
     return NewsletterBuilder(
-        inputs_dir,
         outputs_dir,
         APP_DIR / LocalPaths.TEMPLATES_DIR.value,
         logos=config.newsletter.logos,

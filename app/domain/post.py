@@ -4,7 +4,7 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from typing import Any, Protocol, TypeAlias
+from typing import TypeAlias
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -83,7 +83,8 @@ MARKDOWN_IMAGE_PATTERN: re.Pattern = re.compile(r"!\[.*?]\((.*?)\)")
 
 
 class Post(BaseModel):
-    title: str
+    # An entry without one is unreadable: there is no card to show for it.
+    title: str = Field(min_length=1)
     link: str
     published_date: datetime
     content: str = ""
@@ -97,22 +98,19 @@ class Post(BaseModel):
     urls: list[str] = Field(default_factory=list)
     score: float = 0.0
     # The product the filter names as the post's subject; the per-product cap
-    # groups by it. Run state, not part of the saved post.
-    product: str = Field(default="", exclude=True)
+    # groups by it.
+    product: str = ""
     # The filter's one-line note on the post; the editorial ranking reads it.
-    filter_reason: str = Field(default="", exclude=True)
+    filter_reason: str = ""
     # The filter's 1-3 read of how many readers want this news this week (0 =
-    # not given). It breaks ties between equal scores, so it is saved with the
-    # post: the renderer orders the issue by the same key the selection used.
+    # not given). It breaks ties between equal scores.
     impact: int = Field(default=0, ge=0, le=3)
     # Place in the editorial ranking (higher = earlier; 0 = not ranked), set only
-    # when more posts tie at the cut than there are slots. Saved for the same
-    # reason as impact.
+    # when more posts tie at the cut than there are slots.
     editorial_rank: int = Field(default=0, ge=0)
     # The feed carried only a teaser and the article page could not be read
-    # (blocked, failed or unparseable). Crawl health counts these per source; it
-    # is run state, not part of the saved post.
-    page_unreadable: bool = Field(default=False, exclude=True)
+    # (blocked, failed or unparseable). Crawl health counts these per source.
+    page_unreadable: bool = False
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -292,15 +290,8 @@ def product_key(name: str) -> str:
     return "" if text in _NO_PRODUCT else text
 
 
-class _Ranked(Protocol):
-    score: float
-    editorial_rank: int
-    impact: int
-    published_date: Any
-
-
-def relevance_key(item: _Ranked) -> tuple[float, int, int, Any]:
-    """Rank order for posts and article cards: score, then the filter's impact,
+def relevance_key(post: Post) -> tuple[float, int, int, datetime]:
+    """Rank order for posts: score, then the filter's impact,
     then the editorial ranking, then recency.
 
     The rubric's few anchors tie often, and impact (1-3) mostly reads 2, so many
@@ -308,4 +299,4 @@ def relevance_key(item: _Ranked) -> tuple[float, int, int, Any]:
     editorial ranking does (``editorial_candidates``). Where it did not run every
     rank is 0, and recency keeps the order deterministic.
     """
-    return (item.score, item.impact, item.editorial_rank, item.published_date)
+    return (post.score, post.impact, post.editorial_rank, post.published_date)

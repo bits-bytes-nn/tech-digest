@@ -38,8 +38,8 @@ part works, docs/operations.md how to deploy and respond to alarms.
 
 - Test mail goes only to your own address with `--recipients`, which skips the delivery ledger.
   Never send a test to the list. A run without `--recipients` mails every subscriber.
-- `main` is branch-protected: open a PR; the owner merges (rebase). Deploys run `cdk deploy` from the
-  local tree, so commit first.
+- `main` is branch-protected: open a PR; the owner merges (rebase). Deploy with
+  `make deploy`, which takes only a clean commit of `main` that CI passed.
 - Stage configs (`app/configs/config-<stage>.yaml`) and recipient lists are gitignored and hold real
   addresses and ARNs. Never commit or print them.
 

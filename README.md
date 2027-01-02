@@ -188,11 +188,12 @@ You need [uv](https://docs.astral.sh/uv/), Docker, Node.js and an AWS account. I
 
 ```bash
 # deploy_infra.py is the CDK app; it only synthesizes and makes no AWS call.
-# `cdk deploy` deploys it to the account --profile reaches.
+# `make deploy` takes only a commit of main that CI passed, and deploys it to the
+# account the profile reaches.
 # For LangSmith tracing, set resources.langchain_tracing and put the key yourself
 # as the SSM SecureString /<project>/<stage>/langchain-api-key.
-CONFIG_FILE_SUFFIX=dev npx aws-cdk@2.1139.0 deploy NewsletterDevStack --profile <aws-profile>
-CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 deploy NewsletterProdStack --profile <aws-profile>
+make deploy STAGE=dev PROFILE=<aws-profile>
+make deploy STAGE=prod PROFILE=<aws-profile>
 uv run python scripts/put_inference_profiles.py --stage dev   # once per account/stage
 # --all-models: a profile for every registry model, so a model switch is tagged at once
 ```

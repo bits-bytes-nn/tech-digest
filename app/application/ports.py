@@ -75,10 +75,12 @@ class AlarmPublisher(Protocol):
 
 
 class NewsletterBuilderPort(Protocol):
-    """Renders the issue from the saved posts."""
+    """Renders the issue."""
 
-    def build(self, config: BuildConfiguration) -> tuple[Path, list[str]]:
-        """The newsletter file and the file names of the standalone articles."""
+    def build(
+        self, posts: list[Post], config: BuildConfiguration
+    ) -> tuple[Path, list[str]]:
+        """The newsletter file, its cards in the order of ``posts``, and the file names of the standalone articles."""
 
 
 class ChatModelProvider(Protocol):

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 import os
 import shutil
@@ -27,7 +26,7 @@ from app.domain.newsletter import (
     estimate_reading_minutes,
     issue_filename,
 )
-from app.domain.post import relevance_key
+from app.domain.post import Post
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from selenium import webdriver
@@ -229,12 +228,10 @@ class HtmlToImageConverter:
 class NewsletterBuilder:
     def __init__(
         self,
-        inputs_dir: Path,
         outputs_dir: Path,
         templates_dir: Path,
         logos: dict[str, str],
     ) -> None:
-        self.inputs_dir = inputs_dir
         self.outputs_dir = outputs_dir
         self.renderer = NewsletterRenderer(templates_dir)
         self.articles_dir = self.outputs_dir / LocalPaths.ARTICLES_DIR.value
@@ -252,9 +249,23 @@ class NewsletterBuilder:
             self._image_converter = HtmlToImageConverter(self.articles_dir)
         return self._image_converter
 
-    def build(self, config: BuildConfiguration):
+    def build(
+        self, posts: list[Post], config: BuildConfiguration
+    ) -> tuple[Path, list[str]]:
+        """One card per post, in their order."""
+        if not posts:
+            raise ValueError("No posts: refusing to build an empty newsletter.")
         try:
-            newsletter_data = self._prepare_data(config)
+            newsletter_data = NewsletterData(
+                header=Header(
+                    title=config.header_title,
+                    description=config.header_description,
+                    thumbnail=config.header_thumbnail,
+                ),
+                section=Section(introduction=config.first_section_intro),
+                articles=[self._card(post) for post in posts],
+                footer=Footer(title=config.footer_title),
+            )
             html_content = self.renderer.render_newsletter(newsletter_data)
             newsletter_path = self._save_html(html_content, "newsletter", config)
             logger.info("Newsletter successfully saved to '%s'", newsletter_path)
@@ -265,56 +276,20 @@ class NewsletterBuilder:
             logger.error("Failed to build newsletter: %s", e, exc_info=True)
             raise
 
-    def _prepare_data(self, config: BuildConfiguration) -> NewsletterData:
-        header = Header(
-            title=config.header_title,
-            description=config.header_description,
-            thumbnail=config.header_thumbnail,
+    def _card(self, post: Post) -> Article:
+        return Article(
+            title=post.title,
+            link=post.link,
+            published_date=post.published_date.isoformat(),
+            thumbnail=self.logos.get(post.source) or self.logos.get("unknown", ""),
+            summary=post.summary,
+            one_liner=post.one_liner,
+            reading_minutes=estimate_reading_minutes(post.summary),
+            source=post.source,
+            tags=post.tags,
+            urls=post.urls,
+            score=post.score,
         )
-        section = Section(introduction=config.first_section_intro)
-        footer = Footer(title=config.footer_title)
-        articles = self._load_articles(config.date_suffix)
-        if not articles:
-            # Every article file failed to load (each failure is logged above).
-            # Rendering anyway produced a header and footer around nothing and
-            # mailed it to every reader as this week's issue.
-            raise ValueError(
-                f"No article could be loaded for {config.date_suffix}; "
-                "refusing to build an empty newsletter."
-            )
-        return NewsletterData(
-            header=header,
-            section=section,
-            articles=articles,
-            footer=footer,
-        )
-
-    def _load_articles(self, date_suffix: str) -> list[Article]:
-        target_dir = self.inputs_dir / date_suffix
-        if not target_dir.is_dir():
-            logger.warning("Input directory not found: '%s'", target_dir)
-            return []
-        articles = []
-        for file_path in sorted(target_dir.glob("*.json")):
-            try:
-                data = json.loads(file_path.read_text("utf-8"))
-                source = data.get("source", "unknown")
-                data["thumbnail"] = self.logos.get(source) or self.logos.get(
-                    "unknown", ""
-                )
-                data["reading_minutes"] = estimate_reading_minutes(
-                    data.get("summary", "")
-                )
-                articles.append(Article.model_validate(data))
-            except Exception as e:
-                logger.error("Failed to process article file '%s': %s", file_path, e)
-        # Lead with the most relevant article. Sorting by publication date threw
-        # away the ranking the filtering stage paid for: a weekly window puts
-        # nearly every post on the same day or two, so ties fell back to glob
-        # order (i.e. filename), which routinely buried the top-scored piece
-        # below weaker ones. The same key the summarizer selects with; the saved
-        # date has no time of day, so only same-day full ties can differ.
-        return sorted(articles, key=relevance_key, reverse=True)
 
     def _save_individual_articles(
         self, articles: list[Article], config: BuildConfiguration

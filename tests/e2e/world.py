@@ -27,6 +27,8 @@ MODELS = (
     "anthropic.claude-sonnet-5-6",
     "anthropic.claude-haiku-5-5",
 )
+# What overflows a phone: more columns than it has room for.
+WIDE_TABLE = "<table>" + "<tr>" + "<td>ap-northeast-2</td>" * 8 + "</tr></table>"
 SENTENCE = (
     "이 기능은 요청을 두 단계로 나눠 처리하고, 단계마다 실패 원인을 따로 기록합니다. "
 )
@@ -129,7 +131,8 @@ class World:
                 f"<p>{a.key}: {SENTENCE * 6}</p><h3>🛠️ 기술적 심층 분석</h3>"
                 f'<figure><img src="{self.url}/img/{a.key}.png" alt="구성도">'
                 f"<figcaption>두 단계의 순서입니다.</figcaption></figure>"
-                f"<p>{SENTENCE * 20}</p><pre><code>run --{a.key}</code></pre></summary>"
+                f"<p>{SENTENCE * 20}</p>{WIDE_TABLE}"
+                f"<pre><code>run --{a.key}{' --option=value' * 20}</code></pre></summary>"
                 f"<one_liner>{a.key} 기능은 요청을 두 단계로 나눠 실패 원인을 따로 기록합니다."
                 "</one_liner><tags>Batch, Retry</tags>"
                 f'<urls><a href="{self.url}/guide/{a.key}">Guide</a></urls>'

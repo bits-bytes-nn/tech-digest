@@ -69,7 +69,7 @@ def post_from_entry(entry: feedparser.FeedParserDict) -> Post:
         # "don&amp;#8217;t"), so feedparser hands back "don&#8217;t" and the
         # card showed the entity literally. Decoding is idempotent on a
         # title that was already plain text.
-        title=unescape(getattr(entry, "title", "No Title")).strip(),
+        title=unescape(getattr(entry, "title", "")).strip(),
         link=link_str,
         published_date=parse_published_date(entry_date_text(entry)),
         source=Post._determine_source(link_str),
