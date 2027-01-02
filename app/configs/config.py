@@ -120,7 +120,7 @@ class Scraping(BaseModelWithDefaults):
 
 
 class Summarization(SummarizationOptions, BaseModelWithDefaults):
-    """The ``summarization`` section: the Summarizer's options plus the greeting
+    """The ``summarization`` section: ``SummarizationOptions`` plus the greeting
     model. Field documentation lives on ``SummarizationOptions``."""
 
     greeting_model_id: LanguageModelId

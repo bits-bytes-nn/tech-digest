@@ -114,7 +114,7 @@ aws cloudwatch put-metric-data --region ap-northeast-2 --profile <profile> \
 - "No posts found"가 뜰 때: 크롤 헬스 알림이나 로그에서 `FAILED` 소스를 확인하세요. 날짜
   윈도우(`days_back`)가 최신 글을 포함하는지도 확인합니다.
 - 특정 소스가 안 보일 때: 헬스 리포트에서 `FAILED`(페치 오류/안티봇)인지 `EMPTY`인지 찾고,
-  `EMPTY`면 **후보 개수**를 보세요([design.md §7](./design.md#7-크롤러-헬스-추적)). `offered 14
+  `EMPTY`면 **후보 개수**를 보세요([design.md의 크롤 헬스](./design.md#크롤-헬스)). `offered 14
   item(s)`이면 그 블로그가 이번 주에 글을 안 쓴 것이니 할 일이 없습니다. `offered 0 items — LIKELY
   BROKEN`이면 피드가 이전했거나 스크레이퍼 셀렉터가 깨진 것입니다. RSS 소스는 설정 URL을 갱신하고,
   스크레이퍼 소스는 `ITEM_SELECTOR`와 `_parse_item`의 셀렉터를 실제 페이지와 맞추세요.

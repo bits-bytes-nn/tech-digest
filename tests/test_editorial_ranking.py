@@ -14,10 +14,11 @@ from langchain_core.runnables import RunnableLambda
 
 from app.application.editorial import EditorialRanker, parse_ranking
 from app.application.prompts.prompts import EditorialRankingPrompt
-from app.application.summarize import Summarizer, SummarizerSettings
+from app.application.select import PostSelector
 from app.domain.constants import LanguageModelId
 from app.domain.post import Post, relevance_key
 from app.domain.summary import editorial_candidates, select_for_digest
+from tests.fakes import options
 
 NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
@@ -143,49 +144,31 @@ class TestEditorialRanker:
 
 
 class TestTheLineUp:
-    """Through the Summarizer: the ranking only reorders qualifying posts."""
+    """Through the selector: the ranking only reorders qualifying posts."""
 
     @staticmethod
-    def _summarizer(ranker: EditorialRanker | None) -> Summarizer:
-        s = Summarizer.__new__(Summarizer)
-        s.settings = SummarizerSettings(
-            filtering_model_id=LanguageModelId.GPT_6_1_SOL,
-            summarization_model_id=LanguageModelId.CLAUDE_V5_5_SONNET,
-            max_posts=2,
-            max_per_product=1,
-        )
-        s.ranker = ranker
-        s._summarize_posts = lambda posts: posts  # every summary succeeds
-        return s
+    def _line_up(models: _Models, posts: list[Post]) -> list[str]:
+        chosen = options(max_posts=2, max_per_product=1, editorial_ranking=True)
+        s = PostSelector(models, chosen, min_content_length=0, give_up_at=0)
+        return [p.title for p in s.line_up(posts)]
 
     def test_the_ranked_posts_take_the_slots_recency_would_have_given_away(self):
         posts = [_post("new"), _post("mid", age=1), _post("old", age=2)]
         posts.append(_post("low", score=0.90))
         models = _Models("<ranking>2, 1, 0</ranking>")
-        s = self._summarizer(EditorialRanker(models, LanguageModelId.GPT_6_1_SOL))
-        assert [p.title for p in s._summarize_lineup(posts)] == ["old", "mid"]
+        assert self._line_up(models, posts) == ["old", "mid"]
         # Only the tied posts were offered; the 0.90 one could not win a slot.
         assert "low" not in models.calls[0]
 
     def test_no_tie_means_no_call(self):
         posts = [_post("a"), _post("b"), _post("c", score=0.90)]
         models = _Models("<ranking>0</ranking>")
-        s = self._summarizer(EditorialRanker(models, LanguageModelId.GPT_6_1_SOL))
-        assert [p.title for p in s._summarize_lineup(posts)] == ["a", "b"]
+        assert self._line_up(models, posts) == ["a", "b"]
         assert models.calls == []
 
-    def test_a_failed_ranking_ships_the_unranked_line_up(self, monkeypatch):
-        monkeypatch.setattr("time.sleep", lambda _s: None)
+    def test_a_failed_ranking_ships_the_unranked_line_up(self):
         posts = [_post("new"), _post("mid", age=1), _post("old", age=2)]
-        failing = EditorialRanker(
-            _Models(RuntimeError("x")), LanguageModelId.GPT_6_1_SOL
-        )
-        assert [
-            p.title for p in self._summarizer(failing)._summarize_lineup(posts)
-        ] == [
-            "new",
-            "mid",
-        ]
+        assert self._line_up(_Models(RuntimeError("x")), posts) == ["new", "mid"]
 
 
 def test_the_real_prompt_formats():

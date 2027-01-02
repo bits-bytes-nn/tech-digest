@@ -45,10 +45,9 @@ Powered by Amazon Bedrock (one model filters, another writes) · orchestrated on
 - **Idempotent delivery**. a per-issue ledger in S3 records which recipients an
   issue has reached, so a retried run — a Spot reclaim, an OOM — serves only the
   readers who were not yet served instead of delivering the whole issue twice.
-- **Measured, not guessed**. two rubric harnesses steer tuning instead of taste:
-  one scores the *filter* (does the right article get picked?) and one scores the
-  *output* (is the write-up any good?). Every output check is deterministic and
-  maps onto a specific prompt rule, so a low score says which instruction to fix.
+- **Measured, not guessed**. prompts and models change on evidence: real past
+  candidates are re-scored to see how the line-up would move, and two versions of a
+  summary are checked against the source article and compared blind.
 - **Reproducible builds**. base images pinned by digest, and every Python
   dependency, transitive ones included, pinned by `uv.lock`: CI and the image
   install the same hashed set, so the suite tests exactly what ships.
@@ -79,12 +78,13 @@ The code under `app/` has three layers: `domain/` holds the rules with no I/O,
 `application/ports.py`, and `adapters/` the code that talks to Bedrock, AWS, the
 web and the templates. Dependencies point inward, `main.py` wires the layers
 together, and import-linter contracts (`make imports`) check the rule
-([design.md §3](./docs/design.md#3-저장소-구조)).
+([design.md](./docs/design.md#계층과-의존-방향)).
 
 | Module | Responsibility |
 | --- | --- |
 | `adapters/feeds.py` | RSS parsing + HTML scraping (BeautifulSoup4), per-source health tracking |
-| `application/summarize.py` | Content gate → relevance filter → rank/cap (editorial tie call) → summarize → review → shorten; every step but the gate on Bedrock |
+| `application/select.py` | Content gate → relevance filter → line-up with its caps, and the editorial call for ties; every step but the gate and the caps on Bedrock |
+| `application/write.py` | Draft → source check → shorten, plus the image checks |
 | `adapters/bedrock.py` | Bedrock model capability registry + LangChain chat-model construction, cost-attribution profiles |
 | `adapters/rendering.py` | HTML generation with Jinja2 (responsive, dark-mode, localized, size-checked) |
 | `adapters/aws.py` | S3, SES, SNS, SSM, and Batch operations |
@@ -108,10 +108,9 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **SES**. newsletter delivery. **SNS** — alerts, sent only when something goes wrong.
 - **Bedrock (us-west-2)**. a filter model (relevance, editorial tie ranking), a writing
   model (summarize, source check, shortening) and a small model (greeting, title casing,
-  output repair), named in [`config-template.yaml`](./app/configs/config-template.yaml). Calls go through the Bedrock Runtime Converse/InvokeModel APIs. Any model in the `LanguageModelId`
+  output repair), named in [`config-template.yaml`](./app/configs/config-template.yaml). Calls go through the Bedrock Runtime Converse API. Any model in the `LanguageModelId`
   catalog in [`app/domain/constants.py`](./app/domain/constants.py) is selectable per
-  stage, including OpenAI GPT-6 models; per-model request rules (thinking
-  off-switches, effort, the GPT dialect) are in design.md §8.
+  stage, including OpenAI GPT-6 models.
 
 ---
 
@@ -147,7 +146,7 @@ scraping:
 summarization:
   # three model ids, see config-template.yaml
   min_score: 0.75                        # keep posts scoring >= this
-  max_posts: 3                           # 5 needs the KO budget tightened to ~4,000 chars (design.md §9)
+  max_posts: 3                           # 5 needs the KO budget tightened to ~4,000 chars 
   max_per_source: 2                      # optional diversity cap; unfilled slots are
                                          # backfilled, so it never shrinks the issue
   # max_per_product: 1                   # the same cap per product the filter names;
@@ -166,6 +165,24 @@ newsletter:
 ---
 
 ## Usage
+
+### First deployment
+
+You need [uv](https://docs.astral.sh/uv/), Docker, Node.js and an AWS account. In that account:
+
+1. Create the S3 bucket and run `npx aws-cdk@2.1139.0 bootstrap` once for the app region.
+2. Verify the sender address or its domain in Amazon SES. A new SES account is in the
+   sandbox and reaches verified addresses only, until you request production access.
+3. Get access to the three configured models in the Bedrock region.
+4. Fill in the stage config (see [Configuration](#configuration)). With `vpc_id` empty the
+   stack creates a VPC with a NAT gateway, which is billed by the hour.
+5. Deploy as below, then confirm the SNS subscription mail sent to the sender address;
+   no alert arrives before that.
+6. Upload the readers, one address per line, to
+   `s3://<bucket>/<s3_prefix>/recipients/recipients-<stage>.txt`.
+7. [Send yourself an issue](#run-locally) with `--recipients` before the schedule mails
+   the list. The missing-run alarm stays on until the first scheduled run
+   ([operations.md](./docs/operations.md#실행-누락-경보를-처음-만들-때)).
 
 ### Deploy infrastructure
 
@@ -191,8 +208,6 @@ profile falls back to the system-defined id. Each call also logs
 
 - Activate the `Project` cost allocation tag under **Billing → Cost allocation tags**
   (takes up to 24h, not retroactive).
-
-See [design.md §8](./docs/design.md#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy) for details.
 
 ### Run locally
 
@@ -249,13 +264,12 @@ Dependencies are declared once, in `pyproject.toml`; `uv.lock` pins them and
 dependency audit, `cdk synth`, a Docker build with an offline import check and a
 gitleaks scan on pushes to `main`, on every pull request and weekly
 ([`ci.yml`](./.github/workflows/ci.yml)); `workflow-lint.yml` runs actionlint.
-The output-quality rubric needs a generated run, so it is run by hand.
 
 ---
 
 ## Documentation
 
-- [docs/design.md](./docs/design.md): how each part works and why (Korean).
+- [docs/design.md](./docs/design.md): the structure, its boundaries and the reasons (Korean).
 - [docs/operations.md](./docs/operations.md): deploy, alarms and runbook (Korean).
 - [docs/decisions.md](./docs/decisions.md): the incidents and measurements behind the rules (Korean).
 - [CHANGELOG.md](./CHANGELOG.md): notable changes, newest first.

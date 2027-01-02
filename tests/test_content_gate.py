@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from app.domain.post import Post
+from app.domain.summary import gate_by_content_length
 
 
 def _post(content: str) -> Post:
@@ -51,50 +52,14 @@ class TestPostTextLength:
 
 
 class TestContentLengthGate:
-    """The gate lives on Summarizer; we exercise it directly without Bedrock."""
-
-    def _make_summarizer(self, min_len: int):
-        # Build a Summarizer-like object without triggering Bedrock setup by
-        # using __new__ and setting only the attributes the gate touches.
-        from app.application.summarize import Summarizer, SummarizerSettings
-        from app.domain.constants import LanguageModelId
-
-        s = Summarizer.__new__(Summarizer)
-        s.settings = SummarizerSettings(
-            filtering_model_id=LanguageModelId.CLAUDE_V5_SONNET,
-            summarization_model_id=LanguageModelId.CLAUDE_V5_SONNET,
-            min_content_length=min_len,
-        )
-        s.filtered_out_posts = []
-        return s
-
-    def test_thin_post_dropped_and_recorded(self):
-        s = self._make_summarizer(min_len=600)
-        thin = _post("<p>too short</p>")
-        result = s._gate_by_content_length([thin])
-        assert result == []
-        assert len(s.filtered_out_posts) == 1
-        dropped, reason = s.filtered_out_posts[0]
-        assert dropped is thin
+    def test_a_thin_post_is_dropped_with_its_reason(self):
+        thin, big = _post("<p>too short</p>"), _post("<p>" + "content " * 200 + "</p>")
+        kept, [(dropped, reason)] = gate_by_content_length([thin, big], 600)
+        assert kept == [big] and dropped is thin
         assert "Insufficient content" in reason
 
-    def test_substantial_post_passes(self):
-        s = self._make_summarizer(min_len=600)
-        big = _post("<p>" + "content " * 200 + "</p>")
-        result = s._gate_by_content_length([big])
-        assert result == [big]
-        assert s.filtered_out_posts == []
-
-    def test_mixed_batch(self):
-        s = self._make_summarizer(min_len=100)
-        thin = _post("<p>x</p>")
-        big = _post("<p>" + "y " * 100 + "</p>")
-        result = s._gate_by_content_length([thin, big])
-        assert result == [big]
-        assert len(s.filtered_out_posts) == 1
-
-    def test_zero_threshold_passes_everything(self):
-        s = self._make_summarizer(min_len=0)
-        empty = _post("")
-        result = s._gate_by_content_length([empty])
-        assert result == [empty]
+    def test_a_post_without_text_never_passes(self):
+        # Filtered on its title alone, it would be summarized from nothing.
+        short, empty = _post("<p>x</p>"), _post("")
+        kept, [(dropped, _)] = gate_by_content_length([short, empty], 0)
+        assert kept == [short] and dropped is empty

@@ -6,7 +6,7 @@
     python scripts/compare_summaries.py write --label new         # COSTS MONEY
     python scripts/compare_summaries.py judge base new            # COSTS MONEY: verdict
 
-``write`` runs the production Summarizer of the working tree, so a label is whatever the
+``write`` runs the production writer of the working tree, so a label is whatever the
 tree and flags were at the time. ``judge`` asks a model of another vendor than the writer:
 
 - per summary, which statements the source does not support and which key points are
@@ -196,18 +196,21 @@ def _articles(limit: int | None) -> dict[str, dict[str, Any]]:
 
 def write(args: argparse.Namespace, config: Any, sessions: Any) -> int:
     from app.adapters.http import probe_email_image
-    from app.application.summarize import Summarizer, SummarizerSettings
+    from app.application.llm_batching import retry_deadline
+    from app.application.write import SummaryWriter
+    from app.domain.summary import SummarizationOptions
 
     articles = _articles(args.limit)
     settings = config.summarization.model_dump()
     if args.model:
         settings["summarization_model_id"] = args.model
-    summarizer = Summarizer(
+    writer = SummaryWriter(
         BedrockLanguageModelFactory(
             boto_session=sessions(config.resources.bedrock_region_name)
         ),
-        SummarizerSettings.model_validate(settings),
+        SummarizationOptions.model_validate(settings),
         probe_email_image,
+        give_up_at=retry_deadline(),
     )
     posts = {
         name: Post(
@@ -219,7 +222,7 @@ def write(args: argparse.Namespace, config: Any, sessions: Any) -> int:
         )
         for name, a in articles.items()
     }
-    summarizer._summarize_posts(list(posts.values()))
+    writer.write(list(posts.values()))
     target = STORE / args.label
     target.mkdir(parents=True, exist_ok=True)
     written = 0
