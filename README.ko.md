@@ -183,11 +183,11 @@ newsletter:
 
 ```bash
 # deploy_infra.py는 CDK 앱이라 합성만 하고 AWS를 호출하지 않습니다.
-# `cdk deploy`가 --profile이 가리키는 계정에 배포합니다.
+# `make deploy`는 main에 있고 CI를 통과한 커밋만 프로파일의 계정에 배포합니다.
 # LangSmith 트레이싱을 쓰려면 resources.langchain_tracing을 켜고, 키를 SSM SecureString
 # /<project>/<stage>/langchain-api-key로 직접 넣습니다.
-CONFIG_FILE_SUFFIX=dev npx aws-cdk@2.1139.0 deploy NewsletterDevStack --profile <aws-profile>
-CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 deploy NewsletterProdStack --profile <aws-profile>
+make deploy STAGE=dev PROFILE=<aws-profile>
+make deploy STAGE=prod PROFILE=<aws-profile>
 uv run python scripts/put_inference_profiles.py --stage dev   # 계정/스테이지마다 한 번
 # --all-models: 레지스트리의 모든 모델에 만들어 두면 모델을 바꿔도 바로 태그가 붙습니다
 ```

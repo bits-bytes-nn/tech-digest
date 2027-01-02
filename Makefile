@@ -1,7 +1,8 @@
 # The checks CI runs, in one place. `make check` is the whole gate.
 CDK_VERSION := 2.1139.0
 
-.PHONY: install check lint format typecheck imports test eval-dry-run lock lock-check synth
+.PHONY: install check lint format typecheck imports test eval-dry-run lock lock-check synth \
+	deploy-check deploy
 
 install:
 	uv sync --frozen --extra dev
@@ -49,3 +50,20 @@ synth:
 		CDK_DEFAULT_ACCOUNT=111111111111 CDK_DEFAULT_REGION=ap-northeast-2 CDK_SYNTH_DUMMY_AZS=1 \
 		JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 CONFIG_FILE_SUFFIX=ci-batch \
 		npx --yes aws-cdk@$(CDK_VERSION) synth --quiet
+
+# Only a commit of main that CI passed is deployed; an older one is a rollback.
+deploy-check:
+	@test -z "$$(git status --porcelain)" || { echo "uncommitted changes"; exit 1; }
+	@git fetch --quiet origin main
+	@git merge-base --is-ancestor HEAD origin/main || { echo "HEAD is not on main"; exit 1; }
+	@gh run list --workflow ci.yml --commit "$$(git rev-parse HEAD)" \
+		--json conclusion --jq '.[].conclusion' | grep -qx success \
+		|| { echo "CI has not passed on this commit"; exit 1; }
+
+# make deploy STAGE=prod PROFILE=<aws-profile>
+STACK_dev := NewsletterDevStack
+STACK_prod := NewsletterProdStack
+deploy: deploy-check
+	@test -n "$(STACK_$(STAGE))" || { echo "STAGE must be dev or prod"; exit 1; }
+	@test -n "$(PROFILE)" || { echo "PROFILE is required"; exit 1; }
+	CONFIG_FILE_SUFFIX=$(STAGE) npx --yes aws-cdk@$(CDK_VERSION) deploy $(STACK_$(STAGE)) --profile $(PROFILE)

@@ -3,6 +3,8 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2027-01-02: `make deploy` refuses uncommitted changes and commits that are not on `main` or have not
+  passed CI. An end-to-end test lays the mail out in Chrome at phone width.
 - 2027-01-02: the written posts go to the renderer in memory instead of through JSON files, so a card can
   no longer be dropped on the way with only a log line. A feed entry without a title is skipped.
 - 2027-01-02: choosing the posts and writing them are two services (`application/select.py`, `write.py`)

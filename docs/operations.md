@@ -29,8 +29,8 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
 
 ## 배포
 
-1. 변경을 커밋합니다. 합성 로그에 `Uncommitted changes under app/` 경고가 보이면 멈추고 커밋부터
-   합니다.
+1. 배포할 커밋이 `main`에 머지되고 CI를 통과했는지 봅니다. `make deploy`도 이를 확인해서, 커밋하지 않은
+   변경이 있거나 CI가 통과하지 않은 커밋이면 멈춥니다.
 2. 바뀌는 내용을 먼저 봅니다. 읽기 전용 변경 세트로 교체 여부까지 보여 줍니다.
 
    ```bash
@@ -41,8 +41,8 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
    prod를 끊습니다.
 
    ```bash
-   CONFIG_FILE_SUFFIX=dev npx aws-cdk@2.1139.0 deploy NewsletterDevStack --profile <profile>
-   CONFIG_FILE_SUFFIX=prod npx aws-cdk@2.1139.0 deploy NewsletterProdStack --profile <profile>
+   make deploy STAGE=dev PROFILE=<profile>
+   make deploy STAGE=prod PROFILE=<profile>
    ```
 
 4. 기본 모델을 바꿨다면 비용 귀속용 프로파일을 만듭니다(`--all-models`는 레지스트리의 모든 모델).
@@ -68,7 +68,7 @@ aws bedrock put-account-data-retention --mode aws_review --profile <profile> --r
    `BUILD_CONFIG_SHA256`이 `shasum -a 256 app/configs/config-<stage>.yaml`의 앞 12자리와 같은지
    확인합니다.
    옛 설정 파일이 없으면 그 커밋의 이미지에서 꺼냅니다. 이미지에는 `/srv/app/configs/`에 들어 있습니다.
-3. 위의 배포 3번과 5번을 그대로 합니다.
+3. 위의 배포 3번과 5번을 그대로 합니다. `make deploy`가 없던 커밋이면 2번 명령의 `diff`를 `deploy`로 바꿔 씁니다.
 
 나쁜 배포를 발송 시각 전에 고칠 수 없으면 스케줄을 먼저 끕니다. 이미 시작했으면 잡을 끝냅니다. 고친 뒤
 스케줄을 다시 켜고 [놓친 호를 보냅니다](#발송).
