@@ -319,3 +319,24 @@ class TestImageCaptions:
         from app.application.prompts.prompts import SummarizationPrompt
 
         assert "figcaption" in SummarizationPrompt.human_prompt_template
+
+
+class TestReferences:
+    def test_a_comma_in_a_link_text_does_not_cut_it(self):
+        from app.domain.summary import _normalize_urls
+
+        raw = (
+            '<a href="https://x.example/a">Scaling, Serving and Tuning</a>, '
+            '<a href="https://x.example/b">Guide</a>'
+        )
+        assert ", ".join(_normalize_urls(raw)) == raw
+
+    def test_the_article_itself_is_not_further_reading(self):
+        from app.domain.summary import without_self_links
+
+        link = "https://blog.example/post"
+        urls = [
+            f'<a href="{link}/?source=rss#top">The post</a>',
+            '<a href="https://blog.example/post-two">Another</a>',
+        ]
+        assert without_self_links(urls, link) == urls[1:]

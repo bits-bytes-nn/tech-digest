@@ -290,23 +290,18 @@ class TestNewsletterRendering:
         page = renderer.render_article(Article.model_validate(sample_article_data))
         assert f'<h2 class="card-title" style="margin: 0">{title}</h2>' in page
 
-    def test_button_colour_and_padding_sit_on_a_cell(
-        self, templates_dir, sample_article_data
-    ):
-        # Outlook for Windows ignores padding on an inline <a>, so a button
-        # painted on the link rendered as a thin highlight behind the text.
+    def test_the_whole_button_is_the_link(self, templates_dir, sample_article_data):
+        """Padding on the cell left only the words tappable. Outlook for Windows
+        ignores padding on a link, so the cell keeps its own for it alone."""
         import re
 
         renderer = NewsletterRenderer(templates_dir)
         html = renderer.render_newsletter(self._build_data(sample_article_data))
-        assert re.search(
-            r'<td class="cta-button" bgcolor="#FF9900" style="[^"]*padding: 12px 28px',
-            html,
-        )
-        link_style = re.search(r'<a [^>]*class="cta" style="([^"]*)"', html)
-        assert link_style
-        assert "padding" not in link_style.group(1)
-        assert "background" not in link_style.group(1)
+        cell, link = re.search(
+            r'<td class="cta-button"([^>]*)>\s*<a\b([^>]*)>', html
+        ).groups()
+        assert 'bgcolor="#FF9900"' in cell and "mso-padding-alt: 12px 28px" in cell
+        assert "; padding" not in cell and "padding: 12px 28px" in link
 
     def test_no_external_font_request(self, templates_dir, sample_article_data):
         # A <link> to Google Fonts tells a third party who opened the issue, and

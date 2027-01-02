@@ -79,7 +79,6 @@ def suppressed_destinations(boto_session: boto3.Session) -> set[str]:
 _TEXT_BLOCK_TAGS: tuple[str, ...] = (
     "blockquote",
     "div",
-    "figcaption",
     "h1",
     "h2",
     "h3",
@@ -102,6 +101,7 @@ def html_to_text(html: str) -> str:
     each link's URL after its text so a text-only reader can still open the
     article. Hidden elements (the inbox preheader) are left out. Code keeps its
     indentation, table cells are separated by " | " and list items are marked.
+    Titles are set off, and captions go with the images they describe.
     """
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["head", "style", "script"]):
@@ -115,7 +115,7 @@ def html_to_text(html: str) -> str:
         pre.replace_with(NavigableString(f"\n\x00{len(code_blocks) - 1}\x00\n"))
     for anchor in soup.find_all("a", href=True):
         href = str(anchor["href"])
-        if href and href != anchor.get_text(strip=True):
+        if href.removeprefix("mailto:") not in ("", anchor.get_text(strip=True)):
             anchor.append(f" ({href})")
     for br in soup.find_all("br"):
         br.replace_with("\n")
@@ -129,6 +129,12 @@ def html_to_text(html: str) -> str:
     for listing in soup.find_all(["ol", "ul"]):
         for number, item in enumerate(listing.find_all("li", recursive=False), 1):
             item.insert(0, f"{number}. " if listing.name == "ol" else "• ")
+    for caption in soup.find_all("figcaption"):
+        caption.decompose()
+    for heading in soup.find_all(["h2", "h3"]):
+        heading.insert_before(NavigableString("\n\n"))
+        if heading.name == "h2":
+            heading.insert(0, NavigableString(f"{'-' * 40}\n"))
     for tag in soup.find_all(_TEXT_BLOCK_TAGS):
         tag.insert_before(NavigableString("\n"))
         tag.append("\n")

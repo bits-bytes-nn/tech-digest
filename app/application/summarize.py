@@ -46,6 +46,7 @@ from app.domain.summary import (
     shortening_lost,
     strip_unsourced_images,
     unsourced_urls,
+    without_self_links,
 )
 
 logger = logging.getLogger(__name__)
@@ -597,7 +598,7 @@ class Summarizer:
                 post.summary = self._fit_length(post, summary_output, finalized)
                 post.one_liner = summary_output.one_liner
                 post.tags = summary_output.tags
-                post.urls = summary_output.urls
+                post.urls = without_self_links(summary_output.urls, str(post.link))
                 if unsourced := unsourced_urls(post.urls, post.content):
                     logger.warning(
                         "%d reference link(s) for '%s' are not present in the "

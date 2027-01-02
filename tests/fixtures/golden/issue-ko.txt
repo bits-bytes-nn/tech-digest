@@ -4,6 +4,7 @@ A curated digest of the most impactful AI developments, research and engineering
 
 안녕하세요! 이번 주에는 SageMaker AI 작업을 더 빨리 시작하는 방법과 Trainium용 새 PyTorch 백엔드, 그리고 AgentCore Gateway를 깊이 있게 다룬 안내서를 골랐습니다. 바쁜 한 주였다면 위의 세 편만 읽어도 충분합니다.
 
+----------------------------------------
 Announcing Faster SageMaker AI Jobs
 
 발행 2026-10-28 · 읽는 시간 4분 ★ 0.95
@@ -36,6 +37,7 @@ launch-a 글은 설계와 운영 방법을 단계별로 설명합니다. 구성 
 
 • https://docs.aws.amazon.com/launch-a/guide.html
 
+----------------------------------------
 TorchNeuron, Amazon’s New PyTorch Backend
 
 발행 2026-10-27 · 읽는 시간 4분 ★ 0.90
@@ -68,6 +70,7 @@ launch-b 글은 설계와 운영 방법을 단계별로 설명합니다. 구성 
 
 • https://docs.aws.amazon.com/launch-b/guide.html
 
+----------------------------------------
 Evaluating Models with Bedrock – Part 2
 
 발행 2026-10-29 · 읽는 시간 4분 ★ 0.75

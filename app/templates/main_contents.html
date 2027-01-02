@@ -65,15 +65,15 @@
           <div style="max-width: 100%">{{ article.summary | safe }}</div>
         </td>
       </tr>
-      {# No link, no button: an unsafe link is blanked by Article. The colour and
-         padding sit on a cell, not the <a>: Outlook for Windows ignores padding
-         on an inline element and painted the button as a thin highlight. #}
+      {# No link, no button: an unsafe link is blanked by Article. The padding sits on
+         the <a>, so the whole button can be tapped. Outlook for Windows ignores it
+         there; the cell carries the colour and, for Outlook only, the padding. #}
       {% if article.link %}
       <tr>
         <td class="cta-cell card-pad" bgcolor="#FFFFFF" align="center" style="padding: 8px 24px 24px 24px">
           <table role="presentation" border="0" cellpadding="0" cellspacing="0" align="center">
             <tr>
-              <td class="cta-button" bgcolor="#FF9900" style="border-radius: 6px; padding: 12px 28px">
+              <td class="cta-button" bgcolor="#FF9900" style="border-radius: 6px; mso-padding-alt: 12px 28px">
                 <a
                   href="{{ article.link }}"
                   target="_blank"
@@ -87,6 +87,7 @@
                     color: #16191f;
                     text-decoration: none;
                     display: inline-block;
+                    padding: 12px 28px;
                   "
                   >{{ labels.view_more }} →</a
                 >

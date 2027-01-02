@@ -45,6 +45,16 @@
   .resources {
     font-family: "Pretendard", "Inter", system-ui, sans-serif;
   }
+  {# Korean breaks between words, not inside them; only a token longer than the
+     line (a URL, an identifier) may break anywhere. #}
+  .intro-cell,
+  .card-title,
+  .lede,
+  .card-body,
+  .resources {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
   .card-title {
     font-weight: 700;
     color: #16191f;
@@ -261,7 +271,8 @@
     }
     table.table-bordered th,
     table.table-bordered td {
-      padding: 6px 8px;
+      padding: 5px;
+      font-size: 0.8125rem;
     }
     table.table-bordered code {
       overflow-wrap: normal;
