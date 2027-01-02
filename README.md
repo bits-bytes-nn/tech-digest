@@ -168,14 +168,17 @@ newsletter:
 
 ### First deployment
 
-You need [uv](https://docs.astral.sh/uv/), Docker, Node.js and an AWS account. In that account:
+You need [uv](https://docs.astral.sh/uv/), Docker, Node.js, the GitHub CLI (`gh`, signed in)
+and an AWS account with an S3 bucket.
 
-1. Create the S3 bucket and run `npx aws-cdk@2.1139.0 bootstrap` once for the app region.
-2. Verify the sender address or its domain in Amazon SES. A new SES account is in the
+1. Fill in the stage config (see [Configuration](#configuration)). `profile_name` is the AWS
+   profile of the local scripts. With `vpc_id` and `subnet_ids` empty the stack creates a
+   VPC with a NAT gateway, which is billed by the hour.
+2. Run `CONFIG_FILE_SUFFIX=<stage> npx aws-cdk@2.1139.0 bootstrap --profile <aws-profile>`
+   once per account and region.
+3. Verify the sender address or its domain in Amazon SES. A new SES account is in the
    sandbox and reaches verified addresses only, until you request production access.
-3. Get access to the three configured models in the Bedrock region.
-4. Fill in the stage config (see [Configuration](#configuration)). With `vpc_id` empty the
-   stack creates a VPC with a NAT gateway, which is billed by the hour.
+4. Get access to the three configured models in the Bedrock region.
 5. Deploy as below, then confirm the SNS subscription mail sent to the sender address;
    no alert arrives before that.
 6. Upload the readers, one address per line, to
@@ -261,10 +264,10 @@ uv run python scripts/replay_filter.py compare --stage prod before after
 ```
 
 Dependencies are declared once, in `pyproject.toml`; `uv.lock` pins them and
-`app/requirements.lock` is its hashed export for the image. CI runs `make check`, a
-dependency audit, `cdk synth`, a Docker build with an offline import check and a
+`app/requirements.lock` is its hashed export for the image. CI runs `make check`, `cdk synth`, a Docker build with an offline import check and a
 gitleaks scan on pushes to `main`, on every pull request and weekly
-([`ci.yml`](./.github/workflows/ci.yml)); `workflow-lint.yml` runs actionlint.
+([`ci.yml`](./.github/workflows/ci.yml)); `audit.yml` checks the dependencies for known
+vulnerabilities and `workflow-lint.yml` runs actionlint.
 
 ---
 

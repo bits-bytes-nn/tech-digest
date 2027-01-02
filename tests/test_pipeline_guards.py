@@ -288,7 +288,7 @@ class TestRecipientsOverrideInTheContainer:
 
         def build(*a, **k):
             seen["test_run"] = k["test_run"]
-            return tmp_path / "n.html"
+            return tmp_path / "n.html", True
 
         def send(_path, _date, _cfg, _store, _mailer, _root, recipients):
             seen["recipients"] = recipients
@@ -434,7 +434,9 @@ class TestModelFailureAlertFromTheHandler:
             ),
         )
         monkeypatch.setattr(
-            main, "process_posts_and_create_newsletter", lambda *a, **k: newsletter
+            main,
+            "process_posts_and_create_newsletter",
+            lambda *a, **k: (newsletter, True),
         )
         assert main.handler({}, None)["statusCode"] == 200
         assert [m["Subject"] for m in sns.published] == [

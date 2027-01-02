@@ -8,12 +8,14 @@ from datetime import timedelta
 import pytest
 from bs4 import BeautifulSoup
 
+from app.application.llm_batching import HTMLTagOutputParser
 from app.domain.post import Post
 from app.domain.summary import (
     SummaryOutput,
     _normalize_tags,
     _normalize_urls,
     _sanitize_html,
+    escape_non_markup,
     postprocess_summary,
     select_for_digest,
 )
@@ -587,3 +589,38 @@ class TestImpactTieBreak:
         low.score, low.impact = 0.90, 3
         high.score, high.impact = 0.95, 1
         assert [p.title for p in _line_up([low, high])] == ["high", "low"]
+
+
+class TestTextThatLooksLikeATag:
+    @pytest.mark.parametrize(
+        ("raw", "shown"),
+        [
+            ("<p>s3://<your-bucket>/a</p>", "s3://<your-bucket>/a"),
+            ("<p>n<k일 때 줄고, 아니면 늡니다.</p>", "n<k일 때 줄고, 아니면 늡니다."),
+            (
+                "<pre><code>Map<String, Integer> m</code></pre>",
+                "Map<String, Integer> m",
+            ),
+            (
+                "<p>a < b, 문서는 <https://x.example/a></p>",
+                "a < b, 문서는 <https://x.example/a>",
+            ),
+            ("<section><p>본문</p></section>", "본문"),
+            ("<p>이미 &lt;escaped&gt;</p>", "이미 <escaped>"),
+            ("<p>본문</p></think>", "본문"),
+        ],
+    )
+    def test_it_is_shown(self, raw, shown):
+        parser = HTMLTagOutputParser(tag_names=["summary"], required_tags=["summary"])
+        answer = parser.parse(f"<summary>{raw}</summary>")
+        html = SummaryOutput.model_validate({"summary": answer["summary"]}).summary
+        assert BeautifulSoup(html, "html.parser").get_text().strip() == shown
+
+    def test_active_markup_is_still_removed(self):
+        raw = '<p>x</p><script>alert(1)</script><p onclick="a()">y</p><iframe></iframe>'
+        assert _sanitize_html(escape_non_markup(raw)) == "<p>x</p><p>y</p>"
+
+
+def test_a_table_cell_without_its_table_cannot_close_the_card():
+    html = _sanitize_html("<tr><td>셀</td></tr><table><tr><td>표</td></tr></table>")
+    assert html.startswith("셀<table") and html.count("<td") == 1

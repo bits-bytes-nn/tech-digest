@@ -17,6 +17,8 @@ from langchain_core.output_parsers import BaseOutputParser
 from langchain_core.runnables import Runnable, RunnableConfig
 from pydantic import Field
 
+from app.domain.summary import escape_non_markup
+
 logger = logging.getLogger(__name__)
 
 
@@ -195,11 +197,11 @@ class HTMLTagOutputParser(BaseOutputParser):
                     f"Empty model output; required tags missing: {self.required_tags}"
                 )
             return {} if isinstance(self.tag_names, list) else ""
-        soup = BeautifulSoup(text, "html.parser")
-        parsed: dict[str, str] = {}
         tag_list = (
             self.tag_names if isinstance(self.tag_names, list) else [self.tag_names]
         )
+        soup = BeautifulSoup(escape_non_markup(text, tag_list), "html.parser")
+        parsed: dict[str, str] = {}
         for tag_name in tag_list:
             if tag := soup.find(tag_name):
                 if tag_name in self.text_tags and hasattr(tag, "get_text"):

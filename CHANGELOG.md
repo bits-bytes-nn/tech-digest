@@ -3,6 +3,9 @@
 Notable changes, newest first. Entries start in November 2026; earlier history is in the git log.
 The incidents and measurements behind each rule are recorded in [docs/decisions.md](./docs/decisions.md).
 
+- 2027-01-02: text that only looks like a tag (`<your-bucket>`, `n<k`) is shown instead of silently dropped.
+  An issue S3 did not store is alerted. `vpc_id` without `subnet_ids` is refused. The dependency audit is a
+  workflow of its own.
 - 2027-01-02: `make deploy` refuses uncommitted changes and commits that are not on `main` or have not
   passed CI. An end-to-end test lays the mail out in Chrome at phone width.
 - 2027-01-02: the written posts go to the renderer in memory instead of through JSON files, so a card can

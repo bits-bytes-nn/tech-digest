@@ -7,7 +7,7 @@ cleans it is a trust boundary. No model call happens in this module: the
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from html import escape, unescape
 from typing import Any, ClassVar, Literal
 from urllib.parse import quote, urlsplit
@@ -22,6 +22,7 @@ from bs4 import (
     NavigableString,
     ProcessingInstruction,
 )
+from markdown.core import BLOCK_LEVEL_ELEMENTS
 from pydantic import BaseModel, Field, field_validator
 
 from app.domain.constants import (
@@ -106,10 +107,14 @@ class SummarizerConfig:
             "hr",
             "i",
             "img",
+            "kbd",
             "li",
+            "mark",
             "ol",
             "p",
             "pre",
+            "s",
+            "small",
             "span",
             "strong",
             "sub",
@@ -121,8 +126,12 @@ class SummarizerConfig:
             "th",
             "thead",
             "tr",
+            "u",
             "ul",
         }
+    )
+    TABLE_PARTS: ClassVar[frozenset[str]] = frozenset(
+        {"col", "colgroup", "tbody", "td", "tfoot", "th", "thead", "tr"}
     )
     # Attributes kept per tag; all others are dropped (this removes on*= handlers,
     # style, etc.). href/src additionally pass a scheme check below, and the
@@ -231,6 +240,27 @@ MODEL_FAILURE_PREFIXES: tuple[str, ...] = (
 )
 
 
+_TAG_START = re.compile(r"<(?![!?]|/[A-Za-z])(?:([A-Za-z][A-Za-z0-9_-]*)(?=[\s/>]))?")
+_HTML_TAGS = SummarizerConfig.ALLOWED_HTML_TAGS | set(BLOCK_LEVEL_ELEMENTS)
+
+
+def escape_non_markup(text: str, tags: Iterable[str] = ()) -> str:
+    """``text`` with every ``<`` that opens neither an HTML element nor one of ``tags``
+    escaped.
+
+    A model writes ``s3://<your-bucket>/a`` or ``n<k`` unescaped now and then. Parsed as
+    HTML that is an unknown tag, and the sanitizer drops it, or everything up to the
+    next ``>``, without a trace. A closing tag hides nothing and is left to the parser.
+    """
+    markup = _HTML_TAGS | set(tags)
+
+    def keep_or_escape(match: re.Match[str]) -> str:
+        name = (match[1] or "").lower()
+        return match[0] if name in markup else "&lt;" + match[0][1:]
+
+    return _TAG_START.sub(keep_or_escape, text)
+
+
 def _sanitize_html(html: str) -> str:
     """Strip disallowed tags/attributes from model-generated summary HTML.
 
@@ -259,6 +289,10 @@ def _sanitize_html(html: str) -> str:
                 tag.decompose()
             else:
                 tag.unwrap()
+            continue
+        # The card is itself a table cell, which a stray cell would close.
+        if name in SummarizerConfig.TABLE_PARTS and not tag.find_parent("table"):
+            tag.unwrap()
             continue
         allowed = SummarizerConfig.ALLOWED_HTML_ATTRS.get(name, frozenset())
         for attr in list(tag.attrs):

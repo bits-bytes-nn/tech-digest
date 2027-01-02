@@ -319,3 +319,13 @@ def test_every_stage_config_present_loads(path):
     from app.configs.config import Config
 
     Config.from_yaml(str(path))
+
+
+@pytest.mark.parametrize("only", [{"vpc_id": "vpc-1"}, {"subnet_ids": ["subnet-1"]}])
+def test_an_existing_vpc_needs_its_subnets(only):
+    # With one of them the stack would quietly create a VPC and a NAT gateway.
+    from app.configs.config import Resources
+
+    with pytest.raises(ValueError, match="set together"):
+        Resources(project_name="p", s3_bucket_name="b", **only)
+    Resources(project_name="p", s3_bucket_name="b", vpc_id="v", subnet_ids=["s"])

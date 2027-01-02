@@ -36,6 +36,7 @@ from app.application.alerts import (
     send_empty_digest_alert,
     send_failure_notification,
     send_no_recipients_alert,
+    send_unarchived_issue_alert,
 )
 from app.application.delivery import (
     DeliveryOutcome,
@@ -213,7 +214,7 @@ def _build_issue(
     if alarms:
         maybe_send_model_failure_alert(alarms, project, posts, filtered_out_posts)
     try:
-        newsletter_path = process_posts_and_create_newsletter(
+        newsletter_path, archived = process_posts_and_create_newsletter(
             posts,
             date_suffix,
             config,
@@ -228,8 +229,10 @@ def _build_issue(
         stored = stored_issue(config, store, date_suffix, ROOT_DIR)
         if stored is None:
             raise
-        newsletter_path = stored
+        newsletter_path, archived = stored, True
     if alarms:
+        if not archived:
+            send_unarchived_issue_alert(alarms, project, date_suffix)
         maybe_send_clipped_newsletter_alert(
             alarms, project, newsletter_path, len(posts)
         )
