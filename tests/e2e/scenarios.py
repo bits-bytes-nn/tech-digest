@@ -175,9 +175,13 @@ def two_runs_at_once_do_not_mail_the_list_twice() -> None:
         codes = sorted(code for code, _ in pool.map(lambda _: _run(world), range(2)))
     sent = [to for to, _ in world.mails]
     assert set(sent) == set(readers)
-    # The run that loses the ledger stops; a mail it had in flight may repeat once.
-    assert codes == [0, 1] and len(sent) <= len(readers) + 1, (codes, sent)
-    assert _alert_names(world) == ["[tech-digest] Newsletter Delivery — FAILED"]
+    if codes == [0, 0]:  # the second run started after the first had finished
+        assert len(sent) == len(readers)
+    else:
+        # The run that loses the ledger stops; a mail it had in flight may repeat once.
+        assert codes == [0, 1] and len(sent) <= len(readers) + 1, (codes, sent)
+        failed = "[tech-digest] Newsletter Delivery — FAILED"
+        assert _alert_names(world) == [failed]
     assert len({_parts(raw)[1]["text/html"] for _, raw in world.mails}) == 1
 
 
