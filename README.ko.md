@@ -45,10 +45,8 @@ Amazon Bedrock 기반(필터 모델과 작성 모델을 나눠 사용) · AWS �
 - **멱등한 발송**. 호마다 어떤 수신자에게 전달됐는지를 S3 원장에 기록하므로, 재시도된
   실행(스팟 회수, OOM 등)이 같은 호를 두 번 보내지 않고 아직 못 받은 독자에게만
   보냅니다.
-- **추측이 아니라 측정**. 프롬프트는 감이 아니라 두 가지 채점 도구의 결과를 보고 고칩니다. 하나는
-  *필터*("올바른 글을 골랐나"), 하나는 *출력*("글이 잘 써졌나")을 채점합니다. 출력 검사는
-  전부 결정적이며 프롬프트 규칙과 1:1로 대응하므로, 낮은 점수가 **어느 지시문을 고쳐야
-  하는지**를 알려줍니다.
+- **추측이 아니라 측정**. 프롬프트와 모델은 근거를 보고 바꿉니다. 지난 주의 실제 후보를 다시
+  채점해 라인업이 어떻게 달라지는지 보고, 두 가지 요약을 원문과 대조해 이름을 가리고 비교합니다.
 - **재현 가능한 빌드**. 베이스 이미지를 digest로 고정하고, 전이 의존성을 포함한 모든 Python
   의존성을 `uv.lock`으로 고정합니다. CI와 이미지가 해시까지 같은 패키지를 설치하므로 **테스트가
   실제 배포되는 버전을 검증**합니다.
@@ -76,12 +74,13 @@ Amazon Bedrock 기반(필터 모델과 작성 모델을 나눠 사용) · AWS �
 `app/` 아래 코드는 세 계층으로 나뉩니다. `domain/`은 입출력이 없는 규칙, `application/`은
 `application/ports.py`의 인터페이스만 보고 작성한 서비스, `adapters/`는 Bedrock·AWS·웹·템플릿을
 호출하는 코드입니다. 의존은 안쪽으로만 향하고, `main.py`가 계층을 연결하며,
-import-linter 계약(`make imports`)이 이 규칙을 검사합니다([design.md §3](./docs/design.md#3-저장소-구조)).
+import-linter 계약(`make imports`)이 이 규칙을 검사합니다([design.md](./docs/design.md#계층과-의존-방향)).
 
 | 모듈 | 책임 |
 | --- | --- |
 | `adapters/feeds.py` | RSS 파싱 + HTML 스크레이핑(BeautifulSoup4), 소스별 헬스 추적 |
-| `application/summarize.py` | 콘텐츠 게이트 → 관련성 필터 → 랭킹/캡(동점 편집 순위) → 요약 → 검토 → 축약. 게이트를 뺀 단계는 Bedrock 호출 |
+| `application/select.py` | 콘텐츠 게이트 → 관련성 필터 → 상한을 지킨 라인업과 동점 편집 순위. 게이트와 상한을 뺀 단계는 Bedrock 호출 |
+| `application/write.py` | 초안 → 원문 대조 → 축약, 이미지 확인 |
 | `adapters/bedrock.py` | Bedrock 모델 역량 레지스트리 + LangChain 채팅 모델 생성, 비용 귀속 프로파일 |
 | `adapters/rendering.py` | Jinja2 기반 HTML 생성(반응형, 다크모드, 현지화, 크기 검사) |
 | `adapters/aws.py` | S3, SES, SNS, SSM, Batch 연동 |
@@ -105,9 +104,8 @@ collect → gate → filter → rank → summarize → greet → render → deli
 - **Bedrock(us-west-2)**. 필터 모델(관련성 판정, 동점 편집 순위), 작성 모델(요약, 원문 대조, 축약), 작은
   모델(인사말, 제목 Title Case, 출력 복구)을 씁니다. 모델 이름은
   [`config-template.yaml`](./app/configs/config-template.yaml)에만 적습니다. 호출은 Bedrock Runtime의
-  Converse/InvokeModel API로 합니다. [`app/domain/constants.py`](./app/domain/constants.py)의 `LanguageModelId`
+  Converse API로 합니다. [`app/domain/constants.py`](./app/domain/constants.py)의 `LanguageModelId`
   카탈로그에 있는 모델은 OpenAI GPT-6 모델을 포함해 스테이지별로 골라 쓸 수 있습니다.
-  모델별 요청 규칙(thinking 끄기 값, effort, GPT 호출 방식)은 design.md §8에 있습니다.
 
 ---
 
@@ -143,7 +141,7 @@ scraping:
 summarization:
   # 모델 ID 세 개는 config-template.yaml 참고
   min_score: 0.75                        # 이 점수 이상인 글만 유지
-  max_posts: 3                           # 5로 올리려면 KO 예산을 약 4,000자로 조여야 함(design.md §9)
+  max_posts: 3                           # 5로 올리려면 KO 예산을 약 4,000자로 조여야 함
   max_per_source: 2                      # 소스 다양성 캡(선택). 빈 자리는 랭크 순으로
                                          # 다시 채우므로 발행 편수는 줄지 않음
   # max_per_product: 1                   # 필터가 붙인 제품별 같은 캡(선택). 모든 글이
@@ -162,6 +160,24 @@ newsletter:
 ---
 
 ## 사용법
+
+### 첫 배포
+
+[uv](https://docs.astral.sh/uv/), Docker, Node.js와 AWS 계정이 필요합니다. 계정에서는 다음을 준비합니다.
+
+1. S3 버킷을 만들고, 앱 리전에서 `npx aws-cdk@2.1139.0 bootstrap`을 한 번 실행합니다.
+2. Amazon SES에서 발신 주소나 그 도메인을 검증합니다. 새 SES 계정은 샌드박스라서 프로덕션
+   액세스를 신청하기 전에는 검증한 주소로만 보냅니다.
+3. Bedrock 리전에서 설정한 모델 세 개의 사용 권한을 얻습니다.
+4. stage 설정을 채웁니다([설정](#설정)). `vpc_id`를 비우면 스택이 VPC와 NAT 게이트웨이를 만들고,
+   NAT는 시간 단위로 과금됩니다.
+5. 아래대로 배포한 뒤, 발신 주소로 온 SNS 구독 확인 메일을 승인합니다. 그 전에는 알림이 오지
+   않습니다.
+6. 독자 주소를 한 줄에 하나씩 적어
+   `s3://<bucket>/<s3_prefix>/recipients/recipients-<stage>.txt`로 올립니다.
+7. 스케줄이 목록 전체에 보내기 전에 `--recipients`로 [자신에게 먼저 보내 봅니다](#로컬-실행).
+   실행 누락 경보는 첫 정기 실행까지 켜져 있습니다
+   ([operations.md](./docs/operations.md#실행-누락-경보를-처음-만들-때)).
 
 ### 인프라 배포
 
@@ -185,8 +201,6 @@ uv run python scripts/put_inference_profiles.py --stage dev   # 계정/스테이
 
 - Billing → 비용 할당 태그에서 `Project` 태그를 활성화해야 Cost Explorer에 나타납니다(최대
   24시간, 소급 적용 안 됨).
-
-자세한 내용은 [design.md §8](./docs/design.md#8-bedrock-모델-팩토리-appadaptersbedrockpy--배치-처리-appapplicationllm_batchingpy)을 참고하세요.
 
 ### 로컬 실행
 
@@ -240,13 +254,13 @@ uv run python scripts/replay_filter.py compare --stage prod before after
 `app/requirements.lock`(해시 포함)을 설치합니다. CI는 `main`으로 가는 푸시, 모든 풀 리퀘스트, 주간
 일정에서 `make check`, 의존성 감사, `cdk synth`, 오프라인 임포트 검사를 포함한 Docker 빌드,
 gitleaks 검사를 실행합니다([`ci.yml`](./.github/workflows/ci.yml)). `workflow-lint.yml`은
-actionlint를 돌립니다. 출력 품질 루브릭은 생성된 실행 결과가 있어야 하므로 직접 돌립니다.
+actionlint를 돌립니다.
 
 ---
 
 ## 문서
 
-- [docs/design.md](./docs/design.md): 각 부분이 어떻게, 왜 그렇게 동작하는지.
+- [docs/design.md](./docs/design.md): 구조와 경계, 그렇게 만든 이유.
 - [docs/operations.md](./docs/operations.md): 배포, 알람, 운영 런북.
 - [docs/decisions.md](./docs/decisions.md): 규칙들이 나온 사고와 측정 기록.
 - [CHANGELOG.md](./CHANGELOG.md): 주요 변경, 최신순.
